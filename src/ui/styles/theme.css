@@ -6,8 +6,15 @@
   --font-mono: "Cascadia Mono", "JetBrains Mono", "SFMono-Regular", Consolas,
     "Liberation Mono", ui-monospace, monospace;
 
+  /* Standart yüzey ve durum token'ları */
+  --color-bg: var(--kd-bg);
+  --color-surface: var(--kd-surface);
+  --color-elevated: var(--kd-elevated);
+
+  /* KilitDoc ad alanlı token'lar */
   --color-kd-bg: var(--kd-bg);
   --color-kd-surface: var(--kd-surface);
+  --color-kd-elevated: var(--kd-elevated);
   --color-kd-surface-subtle: var(--kd-surface-subtle);
   --color-kd-border: var(--kd-border);
   --color-kd-border-strong: var(--kd-border-strong);
@@ -20,64 +27,97 @@
   --color-kd-primary-soft: var(--kd-primary-soft);
   --color-kd-primary-fg: var(--kd-primary-fg);
 
-  --color-kd-emerald: var(--kd-emerald);
-  --color-kd-emerald-soft: var(--kd-emerald-soft);
-  --color-kd-amber: var(--kd-amber);
-  --color-kd-amber-soft: var(--kd-amber-soft);
+  --color-kd-success: var(--kd-success);
+  --color-kd-success-soft: var(--kd-success-soft);
+  --color-kd-warning: var(--kd-warning);
+  --color-kd-warning-soft: var(--kd-warning-soft);
   --color-kd-danger: var(--kd-danger);
   --color-kd-danger-soft: var(--kd-danger-soft);
+  --color-kd-danger-bg: var(--kd-danger-bg);
+  --color-kd-danger-fg: var(--kd-danger-fg);
 
+  /* Geriye dönük uyumluluk alias'ları */
+  --color-kd-emerald: var(--kd-success);
+  --color-kd-emerald-soft: var(--kd-success-soft);
+  --color-kd-amber: var(--kd-warning);
+  --color-kd-amber-soft: var(--kd-warning-soft);
+
+  /* Köşe yarıçapları */
   --radius-card: 1rem;
   --radius-control: 0.75rem;
+  --radius-pill: 9999px;
+
+  /* İnce studio gölge skalası */
+  --shadow-card: var(--kd-shadow-card);
+  --shadow-elevated: var(--kd-shadow-elevated);
+  --shadow-modal: var(--kd-shadow-modal);
 }
 
+/* Obsidian Vault — Varsayılan Koyu Tema (WCAG AA+ >= 4.5:1) */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
   --kd-bg: #0b0f17;
   --kd-surface: #121826;
+  --kd-elevated: #172033;
   --kd-surface-subtle: #1a2234;
-  --kd-border: rgba(148, 163, 184, 0.16);
-  --kd-border-strong: rgba(148, 163, 184, 0.3);
+  --kd-border: rgba(148, 163, 184, 0.18);
+  --kd-border-strong: rgba(148, 163, 184, 0.34);
 
   --kd-text: #f1f5f9;
-  --kd-text-muted: #94a3b8;
+  --kd-text-muted: #9fb0c7;
 
   --kd-primary: #38bdf8;
   --kd-primary-hover: #7dd3fc;
-  --kd-primary-soft: rgba(56, 189, 248, 0.12);
-  --kd-primary-fg: #082f49;
+  --kd-primary-soft: rgba(56, 189, 248, 0.14);
+  --kd-primary-fg: #07263d;
 
-  --kd-emerald: #34d399;
-  --kd-emerald-soft: rgba(52, 211, 153, 0.12);
-  --kd-amber: #fbbf24;
-  --kd-amber-soft: rgba(251, 191, 36, 0.14);
+  --kd-success: #34d399;
+  --kd-success-soft: rgba(52, 211, 153, 0.14);
+  --kd-warning: #fbbf24;
+  --kd-warning-soft: rgba(251, 191, 36, 0.14);
   --kd-danger: #fb7185;
   --kd-danger-soft: rgba(251, 113, 133, 0.14);
+  --kd-danger-bg: #e11d48;
+  --kd-danger-fg: #ffffff;
+
+  --kd-backdrop: rgba(4, 7, 13, 0.78);
+  --kd-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.38), 0 12px 32px rgba(0, 0, 0, 0.28);
+  --kd-shadow-elevated: 0 6px 20px rgba(0, 0, 0, 0.36);
+  --kd-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(148, 163, 184, 0.22);
 }
 
+/* Porcelain Paper — Açık Tema (WCAG AA+ >= 4.5:1) */
 [data-theme="light"] {
   color-scheme: light;
   --kd-bg: #f6f8fb;
   --kd-surface: #ffffff;
+  --kd-elevated: #f8fafd;
   --kd-surface-subtle: #eef2f7;
-  --kd-border: #dce3ee;
-  --kd-border-strong: #bcc8da;
+  --kd-border: #d5deeb;
+  --kd-border-strong: #b4c2d6;
 
   --kd-text: #0f172a;
   --kd-text-muted: #475569;
 
   --kd-primary: #0369a1;
   --kd-primary-hover: #075985;
-  --kd-primary-soft: rgba(3, 105, 161, 0.1);
-  --kd-primary-fg: #f8fafc;
+  --kd-primary-soft: rgba(3, 105, 161, 0.11);
+  --kd-primary-fg: #ffffff;
 
-  --kd-emerald: #047857;
-  --kd-emerald-soft: rgba(4, 120, 87, 0.1);
-  --kd-amber: #b45309;
-  --kd-amber-soft: rgba(180, 83, 9, 0.12);
+  --kd-success: #047857;
+  --kd-success-soft: rgba(4, 120, 87, 0.11);
+  --kd-warning: #b45309;
+  --kd-warning-soft: rgba(180, 83, 9, 0.12);
   --kd-danger: #be123c;
   --kd-danger-soft: rgba(190, 18, 60, 0.1);
+  --kd-danger-bg: #be123c;
+  --kd-danger-fg: #ffffff;
+
+  --kd-backdrop: rgba(15, 23, 42, 0.56);
+  --kd-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 28px rgba(15, 23, 42, 0.06);
+  --kd-shadow-elevated: 0 4px 14px rgba(15, 23, 42, 0.08);
+  --kd-shadow-modal: 0 24px 56px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(15, 23, 42, 0.08);
 }
 
 @layer base {
@@ -96,10 +136,61 @@
     text-rendering: optimizeLegibility;
   }
 
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
   :focus-visible {
     outline: 2px solid var(--kd-primary);
     outline-offset: 2px;
   }
+}
+
+/* Yüksek ayırt edicilikli kriptografik anahtar monospace sınıfı (0/O ve 1/l/I ayrışımı) */
+.kd-key-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+  font-feature-settings: "zero" 1, "cv01" 1, "ss01" 1;
+  letter-spacing: 0.08em;
+}
+
+.kd-backdrop {
+  background-color: var(--kd-backdrop);
+}
+
+/* Özel erişilebilir menzil kaydırıcısı */
+.kd-range {
+  appearance: none;
+  height: 0.45rem;
+  border-radius: 9999px;
+  background: var(--kd-surface-subtle);
+  border: 1px solid var(--kd-border);
+}
+
+.kd-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 9999px;
+  background: var(--kd-primary);
+  border: 2px solid var(--kd-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  transition: transform 150ms ease, background-color 150ms ease;
+}
+
+.kd-range::-webkit-slider-thumb:hover {
+  background: var(--kd-primary-hover);
+  transform: scale(1.06);
+}
+
+.kd-range:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 @media (prefers-reduced-motion: reduce) {
