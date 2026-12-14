@@ -18,7 +18,10 @@ Bu belge, **KilitDoc** projesinde yer alan tüm dokümanların amacını, hedef 
 | [SECURITY.md](../SECURITY.md) | Güvenlik Politikası | Sıfır-bilgi (*zero-knowledge*) taahhüdü, tek seferlik anahtar politikası ve güvenlik açığı bildirim süreci | Güvenlik araştırmacısı, kullanıcı, geliştirici | **A** | ✅ Hazır |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Katkı Rehberi | Faz bazlı geliştirme kuralları, PR kontrol listesi, kod ve dokümantasyon standartları | Geliştirici | **A** | ✅ Hazır |
 | [LICENSE](../LICENSE) | Lisans Belgesi | MIT Lisansı yasal kullanım koşulları (2026, `13thpersonAI`) | Tüm kullanıcılar ve kurumlar | **A** | ✅ Hazır |
-| `roadmap/faz-*.md` | Faz Yol Haritası Belgeleri | Aşama C kapsamında oluşturulacak detaylı geliştirme faz planları, iş paketleri ve kilometre taşları | Danışman, geliştirici | **C** | 📋 Planlandı |
+| [roadmap/YOL_HARITASI.md](../roadmap/YOL_HARITASI.md) | Ana Yol Haritası | Faz faz TODO takip tablosu, 4 temel ilke matrisi ve token dostu ayrı sohbet çalıştırma protokolü | Danışman, geliştirici, AI ajanlar | **C** | ✅ Hazır *(İncelemeye Hazır)* |
+| [roadmap/TEKNOLOJI_YIGINI.md](../roadmap/TEKNOLOJI_YIGINI.md) | Kilitli Teknoloji Yığını | Doğrulanmış teknoloji sürümleri, kriptografi motoru gerekçesi, Electron/CSP sertleştirmesi ve PowerShell komutları | Danışman, geliştirici | **C** | ✅ Hazır *(İncelemeye Hazır)* |
+| `roadmap/faz-1.md` .. `faz-6.md` | Token Dostu Faz Dosyaları | Bağlam şişmesini önleyen, her biri tek bir sohbette uygulanabilir 6 bağımsız TODO geliştirme planı | Geliştirici, AI ajanlar | **C** | ✅ Hazır *(İncelemeye Hazır)* |
+| [AGENTS.md](../AGENTS.md), `.cursor/rules/*`, `.agents/rules/*` | AI Kural Dosyaları | 4 temel ilkeyi (Güvenlik, Performans/Hız, UX, Front-End Tasarım Kalitesi) zorunlu kılan bağlayıcı kural seti | AI kodlama asistanları, danışman | **C** | ✅ Hazır *(İncelemeye Hazır)* |
 
 ---
 
