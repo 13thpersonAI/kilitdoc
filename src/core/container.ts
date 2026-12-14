@@ -1,0 +1,591 @@
+import {
+  AES_256_KEY_LENGTH,
+  AES_GCM_AUTH_TAG_LENGTH,
+  AES_GCM_NONCE_LENGTH,
+  computeSha256Hex,
+  constantTimeSha256HexEqual,
+  decryptAes256Gcm,
+  encryptAes256Gcm,
+  generateNonce,
+} from './cipher.js';
+import { KilitDocError } from './errors.js';
+import {
+  ARGON2ID_SALT_LENGTH,
+  DEFAULT_ARGON2ID_PARAMS,
+  deriveKeyArgon2id,
+  generateSalt,
+  validateArgon2idParams,
+  type Argon2idParams,
+} from './kdf.js';
+import { zeroize } from './memory.js';
+
+export const KDOC_MAGIC_ASCII = 'KDOC' as const;
+export const KDOC_MAGIC_BYTES: Readonly<Buffer> = Buffer.from([
+  0x4b, 0x44, 0x4f, 0x43,
+]);
+export const KDOC_HEADER_SIZE = 54;
+export const KDOC_VERSION_1 = 0x0001;
+export const KDOC_DEFAULT_FLAGS = 0x0000;
+export const KDOC_KDF_ARGON2ID = 0x01;
+export const KDOC_CIPHER_AES_256_GCM = 0x01;
+export const KDOC_MIN_CONTAINER_SIZE =
+  KDOC_HEADER_SIZE + AES_GCM_AUTH_TAG_LENGTH;
+export const KDOC_MAX_METADATA_BYTES = 64 * 1024; // 64 KiB üst sınır
+
+const HEX_64_REGEX = /^[0-9a-fA-F]{64}$/;
+
+export interface KdocHeader {
+  readonly version: number;
+  readonly flags: number;
+  readonly kdfId: number;
+  readonly cipherId: number;
+  readonly kdfMemoryKiB: number;
+  readonly kdfIterations: number;
+  readonly kdfParallelism: number;
+  readonly salt: Buffer;
+  readonly nonce: Buffer;
+  readonly ciphertextLength: bigint;
+}
+
+export interface KdocDocumentMetadataInput {
+  readonly originalName: string;
+  readonly extension?: string;
+  readonly ext?: string;
+  readonly mimeType: string;
+  readonly createdAt?: string;
+}
+
+export interface KdocDocumentMetadata {
+  readonly originalName: string;
+  readonly extension: string;
+  readonly ext: string;
+  readonly mimeType: string;
+  readonly size: number;
+  readonly sha256: string;
+  readonly createdAt: string;
+}
+
+export interface SealKdocOptions {
+  readonly flags?: number;
+  readonly kdf?: Partial<Argon2idParams>;
+}
+
+export interface SealedKdocResult {
+  readonly container: Buffer;
+  readonly header: KdocHeader;
+  readonly metadata: KdocDocumentMetadata;
+}
+
+export interface OpenedKdocResult {
+  readonly header: KdocHeader;
+  readonly metadata: KdocDocumentMetadata;
+  readonly plaintext: Buffer;
+}
+
+function asBufferView(bytes: Buffer | Uint8Array): Buffer {
+  if (Buffer.isBuffer(bytes)) {
+    return bytes;
+  }
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+function hasValidMagic(view: Buffer): boolean {
+  return (
+    view.byteLength >= 4 &&
+    view[0] === KDOC_MAGIC_BYTES[0] &&
+    view[1] === KDOC_MAGIC_BYTES[1] &&
+    view[2] === KDOC_MAGIC_BYTES[2] &&
+    view[3] === KDOC_MAGIC_BYTES[3]
+  );
+}
+
+/**
+ * PROJE_MAKALESI.md Bölüm 3.4 ile bayt bazında %100 uyumlu 54 baytlık Big-Endian
+ * `.kdoc` sabit başlığını kodlar. Bu 54 bayt aynı zamanda AES-256-GCM AAD girdisidir.
+ */
+export function encodeKdocHeader(header: KdocHeader): Buffer {
+  if (header.version !== KDOC_VERSION_1) {
+    throw new KilitDocError(
+      'UNSUPPORTED_VERSION',
+      'Desteklenmeyen .kdoc kapsayıcı sürümü.',
+    );
+  }
+  if (
+    !Number.isInteger(header.flags) ||
+    header.flags < 0 ||
+    header.flags > 0xffff
+  ) {
+    throw new KilitDocError(
+      'INVALID_FORMAT',
+      'Kapsayıcı bayrak alanı 16-bit işaretsiz tamsayı olmalıdır.',
+    );
+  }
+  if (
+    header.kdfId !== KDOC_KDF_ARGON2ID ||
+    header.cipherId !== KDOC_CIPHER_AES_256_GCM
+  ) {
+    throw new KilitDocError(
+      'UNSUPPORTED_ALGORITHM',
+      'Desteklenmeyen KDF veya şifreleme algoritması kimliği.',
+    );
+  }
+
+  validateArgon2idParams(
+    {
+      memoryKiB: header.kdfMemoryKiB,
+      iterations: header.kdfIterations,
+      parallelism: header.kdfParallelism,
+      dkLen: AES_256_KEY_LENGTH,
+    },
+    'CORRUPTED_CONTAINER',
+  );
+
+  if (header.salt.byteLength !== ARGON2ID_SALT_LENGTH) {
+    throw new KilitDocError(
+      'INVALID_FORMAT',
+      `Başlık salt alanı tam olarak ${ARGON2ID_SALT_LENGTH} bayt olmalıdır.`,
+    );
+  }
+  if (header.nonce.byteLength !== AES_GCM_NONCE_LENGTH) {
+    throw new KilitDocError(
+      'INVALID_FORMAT',
+      `Başlık nonce alanı tam olarak ${AES_GCM_NONCE_LENGTH} bayt olmalıdır.`,
+    );
+  }
+  if (
+    header.ciphertextLength <= 0n ||
+    header.ciphertextLength > BigInt(Number.MAX_SAFE_INTEGER)
+  ) {
+    throw new KilitDocError(
+      'INVALID_FORMAT',
+      'Başlık şifreli yük uzunluğu geçersiz.',
+    );
+  }
+
+  const out = Buffer.alloc(KDOC_HEADER_SIZE);
+  // [0..3] Magic Bytes: "KDOC"
+  out.set(KDOC_MAGIC_BYTES, 0);
+  // [4..5] Format Version (UInt16BE)
+  out.writeUInt16BE(header.version, 4);
+  // [6..7] Flags (UInt16BE)
+  out.writeUInt16BE(header.flags, 6);
+  // [8] KDF Algorithm ID (UInt8)
+  out.writeUInt8(header.kdfId, 8);
+  // [9] Cipher Algorithm ID (UInt8)
+  out.writeUInt8(header.cipherId, 9);
+  // [10..13] KDF Memory m in KiB (UInt32BE)
+  out.writeUInt32BE(header.kdfMemoryKiB, 10);
+  // [14..15] KDF Iterations t (UInt16BE)
+  out.writeUInt16BE(header.kdfIterations, 14);
+  // [16..17] KDF Parallelism p (UInt16BE)
+  out.writeUInt16BE(header.kdfParallelism, 16);
+  // [18..33] Salt (16B)
+  out.set(header.salt, 18);
+  // [34..45] Nonce / IV (12B)
+  out.set(header.nonce, 34);
+  // [46..53] Ciphertext Length N (BigUInt64BE)
+  out.writeBigUInt64BE(header.ciphertextLength, 46);
+
+  return out;
+}
+
+/**
+ * 54 baytlık Big-Endian `.kdoc` başlığını ayrıştırır; sihirli baytları, sürümü,
+ * algoritma kimliklerini ve DoS korumalı KDF parametre sınırlarını doğrular.
+ */
+export function parseKdocHeader(kdocBytes: Buffer | Uint8Array): KdocHeader {
+  const view = asBufferView(kdocBytes);
+
+  if (view.byteLength >= 4 && !hasValidMagic(view)) {
+    throw new KilitDocError(
+      'INVALID_FORMAT',
+      'Geçersiz dosya formatı: KDOC başlık imzası bulunamadı.',
+    );
+  }
+
+  if (view.byteLength < KDOC_HEADER_SIZE) {
+    throw new KilitDocError(
+      'CORRUPTED_CONTAINER',
+      'Kapsayıcı başlığı kesik veya eksik.',
+    );
+  }
+
+  const version = view.readUInt16BE(4);
+  if (version !== KDOC_VERSION_1) {
+    throw new KilitDocError(
+      'UNSUPPORTED_VERSION',
+      'Bu .kdoc dosya sürümü desteklenmiyor.',
+    );
+  }
+
+  const flags = view.readUInt16BE(6);
+  const kdfId = view.readUInt8(8);
+  const cipherId = view.readUInt8(9);
+
+  if (kdfId !== KDOC_KDF_ARGON2ID || cipherId !== KDOC_CIPHER_AES_256_GCM) {
+    throw new KilitDocError(
+      'UNSUPPORTED_ALGORITHM',
+      'Kapsayıcıdaki KDF veya şifreleme algoritması desteklenmiyor.',
+    );
+  }
+
+  const kdfMemoryKiB = view.readUInt32BE(10);
+  const kdfIterations = view.readUInt16BE(14);
+  const kdfParallelism = view.readUInt16BE(16);
+
+  // KDF DoS koruması: aşırı bellek/iterasyon isteyen sahte başlıkları KDF çalışmadan reddet
+  validateArgon2idParams(
+    {
+      memoryKiB: kdfMemoryKiB,
+      iterations: kdfIterations,
+      parallelism: kdfParallelism,
+      dkLen: AES_256_KEY_LENGTH,
+    },
+    'CORRUPTED_CONTAINER',
+  );
+
+  const salt = Buffer.from(view.subarray(18, 34));
+  const nonce = Buffer.from(view.subarray(34, 46));
+  const ciphertextLength = view.readBigUInt64BE(46);
+
+  if (
+    ciphertextLength <= 0n ||
+    ciphertextLength > BigInt(Number.MAX_SAFE_INTEGER)
+  ) {
+    throw new KilitDocError(
+      'CORRUPTED_CONTAINER',
+      'Kapsayıcı başlığındaki şifreli yük uzunluğu geçersiz.',
+    );
+  }
+
+  return {
+    version,
+    flags,
+    kdfId,
+    cipherId,
+    kdfMemoryKiB,
+    kdfIterations,
+    kdfParallelism,
+    salt,
+    nonce,
+    ciphertextLength,
+  };
+}
+
+function packInnerPayload(
+  plaintextBytes: Buffer | Uint8Array,
+  metadataInput: KdocDocumentMetadataInput,
+): { readonly innerPayload: Buffer; readonly metadata: KdocDocumentMetadata } {
+  const originalName = metadataInput.originalName;
+  if (typeof originalName !== 'string' || originalName.trim().length === 0) {
+    throw new KilitDocError(
+      'INVALID_FORMAT',
+      'Üst veri için geçerli bir orijinal dosya adı gereklidir.',
+    );
+  }
+
+  const normalizedExt = metadataInput.extension ?? metadataInput.ext ?? '';
+  const mimeType =
+    typeof metadataInput.mimeType === 'string' &&
+    metadataInput.mimeType.trim().length > 0
+      ? metadataInput.mimeType
+      : 'application/octet-stream';
+  const createdAt = metadataInput.createdAt ?? new Date().toISOString();
+
+  const metadata: KdocDocumentMetadata = {
+    originalName,
+    extension: normalizedExt,
+    ext: normalizedExt,
+    mimeType,
+    size: plaintextBytes.byteLength,
+    sha256: computeSha256Hex(plaintextBytes),
+    createdAt,
+  };
+
+  const metadataJson = JSON.stringify(metadata);
+  const metadataBytes = Buffer.from(metadataJson, 'utf8');
+
+  try {
+    if (metadataBytes.byteLength > KDOC_MAX_METADATA_BYTES) {
+      throw new KilitDocError(
+        'INVALID_FORMAT',
+        'Belge üst verisi izin verilen maksimum boyutu aşıyor.',
+      );
+    }
+
+    const innerPayload = Buffer.alloc(
+      4 + metadataBytes.byteLength + plaintextBytes.byteLength,
+    );
+    innerPayload.writeUInt32BE(metadataBytes.byteLength, 0);
+    innerPayload.set(metadataBytes, 4);
+    innerPayload.set(plaintextBytes, 4 + metadataBytes.byteLength);
+
+    return { innerPayload, metadata };
+  } finally {
+    zeroize(metadataBytes);
+  }
+}
+
+function unpackAndVerifyInnerPayload(innerPayload: Buffer): {
+  readonly metadata: KdocDocumentMetadata;
+  readonly plaintext: Buffer;
+} {
+  if (innerPayload.byteLength < 6) {
+    throw new KilitDocError(
+      'CORRUPTED_CONTAINER',
+      'Çözülen iç yük geçerli üst veri yapısına sahip değil.',
+    );
+  }
+
+  const metadataLength = innerPayload.readUInt32BE(0);
+  if (
+    metadataLength < 2 ||
+    metadataLength > KDOC_MAX_METADATA_BYTES ||
+    4 + metadataLength > innerPayload.byteLength
+  ) {
+    throw new KilitDocError(
+      'CORRUPTED_CONTAINER',
+      'Çözülen iç yükteki üst veri uzunluğu geçersiz.',
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    const metadataJson = innerPayload
+      .subarray(4, 4 + metadataLength)
+      .toString('utf8');
+    parsed = JSON.parse(metadataJson) as unknown;
+  } catch {
+    throw new KilitDocError(
+      'CORRUPTED_CONTAINER',
+      'Çözülen üst veri JSON biçiminde ayrıştırılamadı.',
+    );
+  }
+
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new KilitDocError(
+      'CORRUPTED_CONTAINER',
+      'Çözülen üst veri nesnesi geçersiz.',
+    );
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const originalName = record['originalName'];
+  const rawExtension = record['extension'];
+  const rawExt = record['ext'];
+  const mimeType = record['mimeType'];
+  const size = record['size'];
+  const sha256 = record['sha256'];
+  const rawCreatedAt = record['createdAt'];
+
+  if (
+    typeof originalName !== 'string' ||
+    originalName.trim().length === 0 ||
+    typeof mimeType !== 'string' ||
+    typeof size !== 'number' ||
+    !Number.isSafeInteger(size) ||
+    size < 0 ||
+    typeof sha256 !== 'string' ||
+    !HEX_64_REGEX.test(sha256)
+  ) {
+    throw new KilitDocError(
+      'CORRUPTED_CONTAINER',
+      'Çözülen belge üst verisi eksik veya bozuk alanlar içeriyor.',
+    );
+  }
+
+  const resolvedExt =
+    typeof rawExtension === 'string'
+      ? rawExtension
+      : typeof rawExt === 'string'
+        ? rawExt
+        : '';
+  const createdAt = typeof rawCreatedAt === 'string' ? rawCreatedAt : '';
+
+  const documentSlice = innerPayload.subarray(4 + metadataLength);
+  if (documentSlice.byteLength !== size) {
+    throw new KilitDocError(
+      'INTEGRITY_MISMATCH',
+      'Çözülen belge boyutu üst verideki boyutla eşleşmiyor.',
+    );
+  }
+
+  const actualSha256Hex = computeSha256Hex(documentSlice);
+  if (!constantTimeSha256HexEqual(actualSha256Hex, sha256)) {
+    throw new KilitDocError(
+      'INTEGRITY_MISMATCH',
+      'Çözülen belgenin SHA-256 bütünlük özeti doğrulamadan geçemedi.',
+    );
+  }
+
+  const metadata: KdocDocumentMetadata = {
+    originalName,
+    extension: resolvedExt,
+    ext: resolvedExt,
+    mimeType,
+    size,
+    sha256: sha256.toLowerCase(),
+    createdAt,
+  };
+
+  return {
+    metadata,
+    plaintext: Buffer.from(documentSlice),
+  };
+}
+
+/**
+ * Bir belgeyi üst verileriyle birlikte Argon2id + AES-256-GCM kullanarak
+ * 54 baytlık AAD korumalı ikili `.kdoc` kapsayıcısına mühürler.
+ */
+export async function sealKdoc(
+  plaintextBytes: Buffer | Uint8Array,
+  metadataInput: KdocDocumentMetadataInput,
+  keyBuf: Buffer | Uint8Array,
+  options: SealKdocOptions = {},
+): Promise<SealedKdocResult> {
+  if (keyBuf.byteLength === 0) {
+    throw new KilitDocError(
+      'INVALID_KEY_POLICY',
+      'Mühürleme için boş erişim anahtarı kullanılamaz.',
+    );
+  }
+
+  const flags = options.flags ?? KDOC_DEFAULT_FLAGS;
+  const kdfParams: Argon2idParams = {
+    memoryKiB: options.kdf?.memoryKiB ?? DEFAULT_ARGON2ID_PARAMS.memoryKiB,
+    iterations: options.kdf?.iterations ?? DEFAULT_ARGON2ID_PARAMS.iterations,
+    parallelism:
+      options.kdf?.parallelism ?? DEFAULT_ARGON2ID_PARAMS.parallelism,
+    dkLen: AES_256_KEY_LENGTH,
+  };
+  validateArgon2idParams(kdfParams, 'INVALID_KDF_PARAMS');
+
+  const { innerPayload, metadata } = packInnerPayload(
+    plaintextBytes,
+    metadataInput,
+  );
+
+  let derivedKey: Buffer | null = null;
+  try {
+    const salt = generateSalt();
+    const nonce = generateNonce();
+
+    const header: KdocHeader = {
+      version: KDOC_VERSION_1,
+      flags,
+      kdfId: KDOC_KDF_ARGON2ID,
+      cipherId: KDOC_CIPHER_AES_256_GCM,
+      kdfMemoryKiB: kdfParams.memoryKiB,
+      kdfIterations: kdfParams.iterations,
+      kdfParallelism: kdfParams.parallelism,
+      salt,
+      nonce,
+      ciphertextLength: BigInt(innerPayload.byteLength),
+    };
+
+    const headerBuf = encodeKdocHeader(header);
+    derivedKey = await deriveKeyArgon2id(keyBuf, salt, kdfParams);
+
+    const { ciphertext, authTag } = encryptAes256Gcm(
+      derivedKey,
+      innerPayload,
+      headerBuf,
+      nonce,
+    );
+
+    if (ciphertext.byteLength !== innerPayload.byteLength) {
+      throw new KilitDocError(
+        'CORRUPTED_CONTAINER',
+        'Şifreli yük uzunluğu başlık uzunluğu ile tutarsız.',
+      );
+    }
+
+    const container = Buffer.alloc(
+      KDOC_HEADER_SIZE + ciphertext.byteLength + AES_GCM_AUTH_TAG_LENGTH,
+    );
+    container.set(headerBuf, 0);
+    container.set(ciphertext, KDOC_HEADER_SIZE);
+    container.set(authTag, KDOC_HEADER_SIZE + ciphertext.byteLength);
+
+    return {
+      container,
+      header,
+      metadata,
+    };
+  } finally {
+    zeroize(derivedKey, innerPayload);
+  }
+}
+
+/**
+ * İkili `.kdoc` kapsayıcısını doğrular, 54 baytlık AAD başlığı + 128-bit GCM Auth Tag
+ * doğrulamasını uygular, iç SHA-256 özetini sabit zamanlı kontrol eder ve orijinal
+ * belgeyi üst verileriyle birlikte döndürür.
+ */
+export async function openKdoc(
+  kdocBytes: Buffer | Uint8Array,
+  keyBuf: Buffer | Uint8Array,
+): Promise<OpenedKdocResult> {
+  const view = asBufferView(kdocBytes);
+  const header = parseKdocHeader(view);
+
+  const expectedTotalSize =
+    BigInt(KDOC_HEADER_SIZE) +
+    header.ciphertextLength +
+    BigInt(AES_GCM_AUTH_TAG_LENGTH);
+
+  if (BigInt(view.byteLength) !== expectedTotalSize) {
+    throw new KilitDocError(
+      'CORRUPTED_CONTAINER',
+      'Kapsayıcı boyutu başlık bilgisiyle eşleşmiyor; dosya kesik veya bozulmuş.',
+    );
+  }
+
+  if (keyBuf.byteLength === 0) {
+    throw new KilitDocError(
+      'AUTH_FAILED',
+      'Kimlik doğrulama başarısız: anahtar boş olamaz.',
+    );
+  }
+
+  const ciphertextLength = Number(header.ciphertextLength);
+  const aad = view.subarray(0, KDOC_HEADER_SIZE);
+  const ciphertext = view.subarray(
+    KDOC_HEADER_SIZE,
+    KDOC_HEADER_SIZE + ciphertextLength,
+  );
+  const authTag = view.subarray(
+    KDOC_HEADER_SIZE + ciphertextLength,
+    KDOC_HEADER_SIZE + ciphertextLength + AES_GCM_AUTH_TAG_LENGTH,
+  );
+
+  let derivedKey: Buffer | null = null;
+  let innerPayload: Buffer | null = null;
+
+  try {
+    derivedKey = await deriveKeyArgon2id(keyBuf, header.salt, {
+      memoryKiB: header.kdfMemoryKiB,
+      iterations: header.kdfIterations,
+      parallelism: header.kdfParallelism,
+      dkLen: AES_256_KEY_LENGTH,
+    });
+
+    innerPayload = decryptAes256Gcm(
+      derivedKey,
+      header.nonce,
+      ciphertext,
+      authTag,
+      aad,
+    );
+
+    const { metadata, plaintext } = unpackAndVerifyInnerPayload(innerPayload);
+    return {
+      header,
+      metadata,
+      plaintext,
+    };
+  } finally {
+    zeroize(derivedKey, innerPayload);
+  }
+}
