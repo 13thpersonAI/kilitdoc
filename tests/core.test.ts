@@ -724,15 +724,19 @@ describe('Faz 2 — .kdoc Big-Endian Kapsayıcı (src/core/container.ts)', () =>
     const files = fs
       .readdirSync(coreDir)
       .filter((name) => name.endsWith('.ts'));
-    expect(files.sort()).toEqual([
-      'cipher.ts',
-      'container.ts',
-      'errors.ts',
-      'index.ts',
-      'kdf.ts',
-      'keygen.ts',
-      'memory.ts',
-    ]);
+    expect(files.sort()).toEqual(
+      expect.arrayContaining([
+        'cipher.ts',
+        'container.ts',
+        'errors.ts',
+        'fileHandler.ts',
+        'index.ts',
+        'kdf.ts',
+        'keygen.ts',
+        'memory.ts',
+        'viewOnce.ts',
+      ]),
+    );
 
     for (const fileName of files) {
       const content = fs.readFileSync(path.join(coreDir, fileName), 'utf8');

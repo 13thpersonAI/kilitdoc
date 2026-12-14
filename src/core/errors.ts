@@ -6,7 +6,16 @@ export type KilitDocErrorCode =
   | 'INVALID_KDF_PARAMS'
   | 'AUTH_FAILED'
   | 'CORRUPTED_CONTAINER'
-  | 'INTEGRITY_MISMATCH';
+  | 'INTEGRITY_MISMATCH'
+  | 'KEY_ALREADY_CONSUMED'
+  | 'KEY_SESSION_NOT_FOUND'
+  | 'UNSUPPORTED_FILE_TYPE'
+  | 'FILE_TOO_LARGE'
+  | 'EMPTY_FILE'
+  | 'INVALID_FILE_PATH'
+  | 'FILE_IO_ERROR'
+  | 'INVALID_IPC_PAYLOAD'
+  | 'UNAUTHORIZED_IPC';
 
 /**
  * KilitDoc kriptografi çekirdeği için deterministik hata sınıfı.
