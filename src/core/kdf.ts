@@ -1,5 +1,43 @@
 import crypto from 'node:crypto';
+import { argon2idAsync } from '@noble/hashes/argon2.js';
 import { KilitDocError, type KilitDocErrorCode } from './errors.js';
+
+let nativeArgon2Supported: boolean | null = null;
+
+function isArgon2UnsupportedError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) {
+    return false;
+  }
+  const code = 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
+  const message =
+    'message' in err ? String((err as { message?: unknown }).message ?? '') : '';
+  return (
+    code === 'ERR_CRYPTO_ARGON2_NOT_SUPPORTED' ||
+    /argon2.*not supported/i.test(message)
+  );
+}
+
+async function deriveWithNobleArgon2id(
+  passwordBuf: Buffer | Uint8Array,
+  salt: Buffer | Uint8Array,
+  params: Argon2idParams,
+): Promise<Buffer> {
+  try {
+    const derived = await argon2idAsync(passwordBuf, salt, {
+      m: params.memoryKiB,
+      t: params.iterations,
+      p: params.parallelism,
+      dkLen: params.dkLen,
+      asyncTick: 10,
+    });
+    return Buffer.from(derived.buffer, derived.byteOffset, derived.byteLength);
+  } catch {
+    throw new KilitDocError(
+      'INVALID_KDF_PARAMS',
+      'Argon2id anahtar türetme işlemi başarısız oldu.',
+    );
+  }
+}
 
 export interface Argon2idParams {
   readonly memoryKiB: number;
@@ -135,6 +173,11 @@ export function deriveKeyArgon2id(
     return Promise.reject(err);
   }
 
+  if (nativeArgon2Supported === false || typeof crypto.argon2 !== 'function') {
+    nativeArgon2Supported = false;
+    return deriveWithNobleArgon2id(passwordBuf, salt, effectiveParams);
+  }
+
   return new Promise<Buffer>((resolve, reject) => {
     try {
       crypto.argon2(
@@ -149,6 +192,15 @@ export function deriveKeyArgon2id(
         },
         (error, derivedKey) => {
           if (error !== null) {
+            if (isArgon2UnsupportedError(error)) {
+              nativeArgon2Supported = false;
+              void deriveWithNobleArgon2id(
+                passwordBuf,
+                salt,
+                effectiveParams,
+              ).then(resolve, reject);
+              return;
+            }
             reject(
               new KilitDocError(
                 'INVALID_KDF_PARAMS',
@@ -157,10 +209,19 @@ export function deriveKeyArgon2id(
             );
             return;
           }
+          nativeArgon2Supported = true;
           resolve(derivedKey);
         },
       );
-    } catch {
+    } catch (syncError) {
+      if (isArgon2UnsupportedError(syncError)) {
+        nativeArgon2Supported = false;
+        void deriveWithNobleArgon2id(passwordBuf, salt, effectiveParams).then(
+          resolve,
+          reject,
+        );
+        return;
+      }
       reject(
         new KilitDocError(
           'INVALID_KDF_PARAMS',
