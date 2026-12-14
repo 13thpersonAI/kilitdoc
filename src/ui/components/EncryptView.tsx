@@ -6,12 +6,14 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type {
+  EncryptOutputFormat,
   IpcAlphabetProfileId,
   OperationProgress,
 } from '../../shared/ipc-types';
 import {
   createOperationId,
   DEFAULT_ALPHABET_PROFILE,
+  DEFAULT_OUTPUT_FORMAT,
   formatBytes,
   formatFingerprintShort,
   KEY_DEFAULT_LENGTH,
@@ -37,6 +39,7 @@ interface ActiveViewOnceSession {
 }
 
 interface CompletedEncryptionSummary {
+  readonly outputFormat: EncryptOutputFormat;
   readonly outputPath: string;
   readonly outputFileName: string;
   readonly outputSize: number;
@@ -63,6 +66,9 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
   );
   const [anonymousOutputName, setAnonymousOutputName] =
     useState<boolean>(false);
+  const [outputFormat, setOutputFormat] = useState<EncryptOutputFormat>(
+    DEFAULT_OUTPUT_FORMAT,
+  );
 
   const [isEncrypting, setIsEncrypting] = useState<boolean>(false);
   const [progress, setProgress] = useState<OperationProgress | null>(null);
@@ -159,6 +165,7 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
         keyLength,
         alphabetProfile,
         anonymousOutputName,
+        outputFormat,
         operationId,
       });
 
@@ -169,6 +176,7 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
       }
 
       setCompletedSummary({
+        outputFormat: result.outputFormat,
         outputPath: result.outputPath,
         outputFileName: result.outputFileName,
         outputSize: result.outputSize,
@@ -235,6 +243,8 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
         <p className="text-sm leading-relaxed text-kd-text-muted">
           Belgeniz cihazınızdan çıkmadan Argon2id ve AES-256-GCM ile{' '}
           <span className="font-mono text-kd-text">.kdoc</span> kapsayıcısına
+          veya sıfır-kurulum{' '}
+          <span className="font-mono text-kd-text">.kdoc.html</span> paketine
           dönüştürülür. Tek seferlik CSPRNG anahtarı yalnızca bir kez gösterilir
           ve asla diske kaydedilmez.
         </p>
@@ -274,7 +284,9 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-base font-semibold text-kd-text">
-                  Şifreli .kdoc Paketi Hazır
+                  {completedSummary.outputFormat === 'kdoc-html'
+                    ? 'Çevrimdışı .kdoc.html Paketi Hazır'
+                    : 'Şifreli .kdoc Paketi Hazır'}
                 </h3>
                 <span className="inline-flex items-center gap-1 rounded-pill border border-kd-success/35 bg-kd-success-soft px-2.5 py-0.5 text-[11px] font-semibold text-kd-success">
                   <ShieldCheck
@@ -351,8 +363,9 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-kd-text-muted">
-              Paketi B kişisine e-posta, WhatsApp veya USB ile güvenle
-              iletebilirsiniz.
+              {completedSummary.outputFormat === 'kdoc-html'
+                ? 'Paketi e-posta veya WhatsApp ile iletin; alıcı bilgisayar veya telefon tarayıcısında internetsiz açabilir.'
+                : 'Paketi B kişisine e-posta, WhatsApp veya USB ile güvenle iletebilirsiniz.'}
             </p>
             <button
               type="button"
@@ -385,11 +398,13 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
             keyLength={keyLength}
             alphabetProfile={alphabetProfile}
             anonymousOutputName={anonymousOutputName}
+            outputFormat={outputFormat}
             canSubmit={selectedFile !== null}
             isBusy={isEncrypting}
             onKeyLengthChange={setKeyLength}
             onAlphabetProfileChange={setAlphabetProfile}
             onAnonymousOutputNameChange={setAnonymousOutputName}
+            onOutputFormatChange={setOutputFormat}
             onEncrypt={() => {
               void handleEncrypt();
             }}

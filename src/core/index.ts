@@ -95,6 +95,7 @@ export {
   KDOC_MIME_TYPE,
   MAX_DOCUMENT_SIZE_BYTES,
   MAX_KDOC_CONTAINER_SIZE_BYTES,
+  MAX_KDOC_HTML_SIZE_BYTES,
   SUPPORTED_DOCUMENT_EXTENSIONS,
   buildDefaultKdocFileName,
   generateAnonymousKdocFileName,
@@ -102,6 +103,7 @@ export {
   inspectSelectableFile,
   isExecutableExtension,
   isKdocExtension,
+  isKdocHtmlExtension,
   isSupportedDocumentExtension,
   readValidatedDocumentFile,
   readValidatedKdocFile,
@@ -119,3 +121,14 @@ export {
   type ValidatedDocumentMeta,
   type ValidatedKdocFile,
 } from './fileHandler.js';
+
+export {
+  CANONICAL_OFFLINE_CSP,
+  KDOC_HTML_EXTENSION,
+  KDOC_HTML_MIME_TYPE,
+  KDOC_HTML_PAYLOAD_ELEMENT_ID,
+  assertOfflineHtmlSecurity,
+  extractKdocFromHtml,
+  packageToOfflineHtml,
+  type PackageToOfflineHtmlOptions,
+} from './htmlPackager.js';

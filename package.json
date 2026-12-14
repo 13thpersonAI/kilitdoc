@@ -13,6 +13,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build-all.mjs",
+    "build:decryptor": "node scripts/build-offline-decryptor.mjs",
     "build:main": "node scripts/build-main.mjs",
     "build:ui": "vite build",
     "typecheck": "node scripts/typecheck.mjs",

@@ -248,9 +248,10 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
         </h2>
         <p className="text-sm leading-relaxed text-kd-text-muted">
           Size iletilen <span className="font-mono text-kd-text">.kdoc</span>{' '}
-          kapsayıcısını seçin ve farklı kanaldan aldığınız tek seferlik anahtarı
-          girin. Yanlış anahtar veya 1-bitlik bozulmada işlem kesin olarak
-          reddedilir.
+          kapsayıcısını veya{' '}
+          <span className="font-mono text-kd-text">.kdoc.html</span> paketini
+          seçin ve farklı kanaldan aldığınız tek seferlik anahtarı girin. Yanlış
+          anahtar veya 1-bitlik bozulmada işlem kesin olarak reddedilir.
         </p>
       </div>
 
