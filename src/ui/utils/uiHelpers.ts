@@ -1,4 +1,5 @@
 import type {
+  EncryptOutputFormat,
   IpcAlphabetProfileId,
   OperationStage,
   SelectFileMode,
@@ -15,12 +16,16 @@ export const SUPPORTED_DOCUMENT_EXTENSIONS = [
 ] as const;
 
 export const KDOC_EXTENSION = '.kdoc';
+export const KDOC_HTML_EXTENSION = '.kdoc.html';
 export const MAX_DOCUMENT_SIZE_BYTES = 100 * 1024 * 1024;
+export const MAX_KDOC_HTML_SIZE_BYTES =
+  Math.ceil(((MAX_DOCUMENT_SIZE_BYTES + 256 * 1024) * 4) / 3) + 2 * 1024 * 1024;
 export const KEY_MIN_LENGTH = 16;
 export const KEY_DEFAULT_LENGTH = 20;
 export const KEY_MAX_LENGTH = 32;
 export const DEFAULT_CLIPBOARD_CLEAR_SECONDS = 30;
 export const DEFAULT_ALPHABET_PROFILE: IpcAlphabetProfileId = 'readable-safe';
+export const DEFAULT_OUTPUT_FORMAT: EncryptOutputFormat = 'kdoc';
 
 export interface UiAlphabetProfile {
   readonly id: IpcAlphabetProfileId;
@@ -202,10 +207,17 @@ export function sanitizePastedKey(
 }
 
 /**
- * Dosya adından küçük harfli uzantıyı döndürür (ör. `.pdf`, `.kdoc`).
+ * Dosya adından küçük harfli uzantıyı döndürür (ör. `.pdf`, `.kdoc`, `.kdoc.html`).
  */
 export function getFileExtension(fileName: string): string {
   const normalized = fileName.trim();
+  const lower = normalized.toLowerCase();
+  if (
+    lower.endsWith(KDOC_HTML_EXTENSION) &&
+    normalized.length > KDOC_HTML_EXTENSION.length
+  ) {
+    return KDOC_HTML_EXTENSION;
+  }
   const lastDot = normalized.lastIndexOf('.');
   if (lastDot <= 0 || lastDot === normalized.length - 1) {
     return '';
@@ -232,12 +244,12 @@ export function validateSelectedFile(
           'Bu dosya türü desteklenmiyor. Lütfen .pdf, .docx, .doc, .txt, .md, .rtf veya .csv formatında bir belge seçin.',
       };
     }
-  } else if (ext !== KDOC_EXTENSION) {
+  } else if (ext !== KDOC_EXTENSION && ext !== KDOC_HTML_EXTENSION) {
     return {
       valid: false,
       code: 'UNSUPPORTED_FILE_TYPE',
       message:
-        'Seçilen dosya geçerli bir KilitDoc (.kdoc) paketi değil. Lütfen .kdoc uzantılı şifreli kapsayıcı seçin.',
+        'Seçilen dosya geçerli bir KilitDoc (.kdoc veya .kdoc.html) paketi değil. Lütfen geçerli şifreli paketi seçin.',
     };
   }
 
@@ -251,7 +263,11 @@ export function validateSelectedFile(
       };
     }
 
-    if (file.size > MAX_DOCUMENT_SIZE_BYTES) {
+    const maxSize =
+      mode === 'decrypt' && ext === KDOC_HTML_EXTENSION
+        ? MAX_KDOC_HTML_SIZE_BYTES
+        : MAX_DOCUMENT_SIZE_BYTES;
+    if (file.size > maxSize) {
       return {
         valid: false,
         code: 'FILE_TOO_LARGE',

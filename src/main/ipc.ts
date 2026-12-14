@@ -13,8 +13,10 @@ import {
   inspectSelectableFile,
   isKilitDocError,
   KDOC_EXTENSION,
+  KDOC_HTML_EXTENSION,
   KilitDocError,
   openKdoc,
+  packageToOfflineHtml,
   readValidatedDocumentFile,
   readValidatedKdocFile,
   resolveSafeOutputPath,
@@ -43,6 +45,7 @@ import {
   type DecryptFileResult,
   type EncryptFileRequest,
   type EncryptFileResult,
+  type EncryptOutputFormat,
   type OperationProgress,
   type OperationStage,
   type SelectFileMode,
@@ -179,6 +182,18 @@ export function validateEncryptFileRequest(raw: unknown): EncryptFileRequest {
     );
   }
 
+  const rawOutputFormat = raw['outputFormat'];
+  let outputFormat: EncryptOutputFormat = 'kdoc';
+  if (rawOutputFormat !== undefined) {
+    if (rawOutputFormat !== 'kdoc' && rawOutputFormat !== 'kdoc-html') {
+      throw new KilitDocError(
+        'INVALID_IPC_PAYLOAD',
+        'Çıktı formatı yalnızca "kdoc" veya "kdoc-html" olabilir.',
+      );
+    }
+    outputFormat = rawOutputFormat;
+  }
+
   const operationId = validateOptionalOperationId(raw['operationId']);
 
   if (operationId !== undefined) {
@@ -187,6 +202,7 @@ export function validateEncryptFileRequest(raw: unknown): EncryptFileRequest {
       keyLength,
       alphabetProfile: profile.id,
       anonymousOutputName,
+      outputFormat,
       operationId,
     };
   }
@@ -196,6 +212,7 @@ export function validateEncryptFileRequest(raw: unknown): EncryptFileRequest {
     keyLength,
     alphabetProfile: profile.id,
     anonymousOutputName,
+    outputFormat,
   };
 }
 
@@ -352,9 +369,33 @@ function emitProgressSafe(
   }
 }
 
-function ensureKdocExtensionOnPath(rawSavePath: string): string {
+function ensureOutputExtensionOnPath(
+  rawSavePath: string,
+  outputFormat: EncryptOutputFormat,
+): string {
   const dir = path.dirname(rawSavePath);
   const rawBase = path.basename(rawSavePath);
+
+  if (outputFormat === 'kdoc-html') {
+    const sanitized = sanitizeOutputFileName(rawBase, 'belge', '.html');
+    const lower = sanitized.toLowerCase();
+    let finalName: string;
+    if (lower.endsWith(KDOC_HTML_EXTENSION)) {
+      finalName = sanitized;
+    } else if (lower.endsWith('.html')) {
+      const stem = sanitized.slice(0, -'.html'.length);
+      const cleanStem = stem.length > 0 ? stem : 'belge';
+      finalName = cleanStem.toLowerCase().endsWith(KDOC_EXTENSION)
+        ? `${cleanStem}.html`
+        : `${cleanStem}${KDOC_HTML_EXTENSION}`;
+    } else if (lower.endsWith(KDOC_EXTENSION)) {
+      finalName = `${sanitized}.html`;
+    } else {
+      finalName = `${sanitized}${KDOC_HTML_EXTENSION}`;
+    }
+    return resolveSafeOutputPath(dir, finalName);
+  }
+
   const sanitized = sanitizeOutputFileName(rawBase, 'belge', KDOC_EXTENSION);
   const finalName = sanitized.toLowerCase().endsWith(KDOC_EXTENSION)
     ? sanitized
@@ -419,19 +460,19 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         const extensions =
           request.mode === 'encrypt'
             ? SUPPORTED_DOCUMENT_EXTENSIONS.map((ext) => ext.slice(1))
-            : ['kdoc'];
+            : ['kdoc', 'html'];
 
         const filterName =
           request.mode === 'encrypt'
             ? 'Desteklenen Belgeler (PDF, DOCX, DOC, TXT, MD, RTF, CSV)'
-            : 'KilitDoc Şifreli Kapsayıcı (.kdoc)';
+            : 'KilitDoc Şifreli Paket (.kdoc, .kdoc.html)';
 
         const ownerWindow = getMainWindow?.() ?? undefined;
         const dialogOptions = {
           title:
             request.mode === 'encrypt'
               ? 'Şifrelenecek Belgeyi Seçin'
-              : 'Çözülecek .kdoc Kapsayıcısını Seçin',
+              : 'Çözülecek .kdoc veya .kdoc.html Paketini Seçin',
           properties: ['openFile'] as Array<'openFile'>,
           filters: [{ name: filterName, extensions }],
         };
@@ -480,9 +521,11 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         const document = await readValidatedDocumentFile(request.inputPath);
         documentBuffer = document.buffer;
 
+        const outputFormat: EncryptOutputFormat = request.outputFormat ?? 'kdoc';
         const suggestedFileName = buildDefaultKdocFileName(
           document.name,
           request.anonymousOutputName,
+          outputFormat,
         );
         const defaultPath = path.join(
           path.dirname(document.filePath),
@@ -490,13 +533,28 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         );
 
         const ownerWindow = getMainWindow?.() ?? undefined;
-        const saveOptions = {
-          title: 'Şifreli .kdoc Kapsayıcısını Kaydet',
-          defaultPath,
-          filters: [
-            { name: 'KilitDoc Şifreli Kapsayıcı (.kdoc)', extensions: ['kdoc'] },
-          ],
-        };
+        const saveOptions =
+          outputFormat === 'kdoc-html'
+            ? {
+                title: 'Çevrimdışı .kdoc.html Paketini Kaydet',
+                defaultPath,
+                filters: [
+                  {
+                    name: 'KilitDoc Çevrimdışı Paket (.kdoc.html)',
+                    extensions: ['html'],
+                  },
+                ],
+              }
+            : {
+                title: 'Şifreli .kdoc Kapsayıcısını Kaydet',
+                defaultPath,
+                filters: [
+                  {
+                    name: 'KilitDoc Şifreli Kapsayıcı (.kdoc)',
+                    extensions: ['kdoc'],
+                  },
+                ],
+              };
 
         const saveResult = ownerWindow
           ? await dialog.showSaveDialog(ownerWindow, saveOptions)
@@ -506,7 +564,10 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
           return { canceled: true };
         }
 
-        const outputPath = ensureKdocExtensionOnPath(saveResult.filePath);
+        const outputPath = ensureOutputExtensionOnPath(
+          saveResult.filePath,
+          outputFormat,
+        );
 
         emitProgressSafe(event, operationId, 'encrypt', 'deriving-key', 35);
         const generated = generateAccessKey({
@@ -527,7 +588,29 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
 
         emitProgressSafe(event, operationId, 'encrypt', 'encrypting', 70);
         emitProgressSafe(event, operationId, 'encrypt', 'writing', 85);
-        await writeFileAtomic(outputPath, sealed.container);
+
+        let outputSize = sealed.container.byteLength;
+        if (outputFormat === 'kdoc-html') {
+          const offlineHtml = packageToOfflineHtml(
+            sealed.container,
+            request.anonymousOutputName
+              ? {}
+              : { documentLabel: document.name },
+          );
+          const htmlBuffer = Buffer.from(offlineHtml, 'utf8');
+          outputSize = htmlBuffer.byteLength;
+          try {
+            await writeFileAtomic(outputPath, htmlBuffer);
+          } finally {
+            zeroize(htmlBuffer, sealed.container);
+          }
+        } else {
+          try {
+            await writeFileAtomic(outputPath, sealed.container);
+          } finally {
+            zeroize(sealed.container);
+          }
+        }
 
         const sessionId = viewOnceManager.createSession(keyBuffer);
         keyOwnedByManager = true;
@@ -543,9 +626,10 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
           entropyBits: generated.entropyBits,
           keyLength: generated.length,
           alphabetProfile: generated.profile,
+          outputFormat,
           outputPath,
           outputFileName: path.basename(outputPath),
-          outputSize: sealed.container.byteLength,
+          outputSize,
           originalName: document.name,
           originalSize: document.size,
           sha256: sealed.metadata.sha256,

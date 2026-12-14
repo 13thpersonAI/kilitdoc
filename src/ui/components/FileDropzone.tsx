@@ -13,6 +13,7 @@ import type { SelectFileMode } from '../../shared/ipc-types';
 import {
   formatBytes,
   KDOC_EXTENSION,
+  KDOC_HTML_EXTENSION,
   mapErrorToUserMessage,
   SUPPORTED_DOCUMENT_EXTENSIONS,
   validateSelectedFile,
@@ -295,7 +296,7 @@ export function FileDropzone({
       <p className="mt-1 text-xs text-kd-text-muted">
         {mode === 'encrypt'
           ? 'Belgeniz cihazınızdan çıkmadan yerel olarak şifrelenir (en fazla 100 MB).'
-          : 'Yalnızca KilitDoc ile oluşturulmuş .kdoc kapsayıcıları kabul edilir.'}
+          : 'KilitDoc ile oluşturulmuş .kdoc kapsayıcıları ve .kdoc.html paketleri kabul edilir.'}
       </p>
 
       <div className="mt-4">
@@ -330,9 +331,14 @@ export function FileDropzone({
             </span>
           ))
         ) : (
-          <span className="rounded-md border border-kd-border bg-kd-surface px-2.5 py-0.5 font-mono text-[11px] font-medium text-kd-primary">
-            {KDOC_EXTENSION}
-          </span>
+          <>
+            <span className="rounded-md border border-kd-border bg-kd-surface px-2.5 py-0.5 font-mono text-[11px] font-medium text-kd-primary">
+              {KDOC_EXTENSION}
+            </span>
+            <span className="rounded-md border border-kd-border bg-kd-surface px-2.5 py-0.5 font-mono text-[11px] font-medium text-kd-primary">
+              {KDOC_HTML_EXTENSION}
+            </span>
+          </>
         )}
       </div>
     </div>

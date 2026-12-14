@@ -1,5 +1,16 @@
-import { EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react';
-import type { IpcAlphabetProfileId } from '../../shared/ipc-types';
+import {
+  CheckCircle2,
+  EyeOff,
+  FileLock2,
+  KeyRound,
+  Lock,
+  MonitorSmartphone,
+  ShieldCheck,
+} from 'lucide-react';
+import type {
+  EncryptOutputFormat,
+  IpcAlphabetProfileId,
+} from '../../shared/ipc-types';
 import {
   calculateEntropyBits,
   getEntropyStrengthLabel,
@@ -12,25 +23,50 @@ interface EncryptOptionsProps {
   readonly keyLength: number;
   readonly alphabetProfile: IpcAlphabetProfileId;
   readonly anonymousOutputName: boolean;
+  readonly outputFormat: EncryptOutputFormat;
   readonly canSubmit: boolean;
   readonly isBusy: boolean;
   readonly onKeyLengthChange: (length: number) => void;
   readonly onAlphabetProfileChange: (profile: IpcAlphabetProfileId) => void;
   readonly onAnonymousOutputNameChange: (value: boolean) => void;
+  readonly onOutputFormatChange: (format: EncryptOutputFormat) => void;
   readonly onEncrypt: () => void;
 }
 
 const KEY_LENGTH_PRESETS = [16, 20, 24, 32] as const;
 
+const OUTPUT_FORMAT_OPTIONS: ReadonlyArray<{
+  readonly id: EncryptOutputFormat;
+  readonly extLabel: string;
+  readonly title: string;
+  readonly description: string;
+}> = [
+  {
+    id: 'kdoc',
+    extLabel: '.kdoc',
+    title: 'Standart Kapsayıcı',
+    description: 'KilitDoc kurulu alıcılar için en küçük dosya boyutu',
+  },
+  {
+    id: 'kdoc-html',
+    extLabel: '.kdoc.html',
+    title: 'Sıfır-Kurulum Çevrimdışı Paket',
+    description:
+      'Alıcıda uygulama yoksa; bilgisayar veya telefon tarayıcısında internetsiz açılır',
+  },
+];
+
 export function EncryptOptions({
   keyLength,
   alphabetProfile,
   anonymousOutputName,
+  outputFormat,
   canSubmit,
   isBusy,
   onKeyLengthChange,
   onAlphabetProfileChange,
   onAnonymousOutputNameChange,
+  onOutputFormatChange,
   onEncrypt,
 }: EncryptOptionsProps) {
   const entropyBits = calculateEntropyBits(keyLength, alphabetProfile);
@@ -120,6 +156,89 @@ export function EncryptOptions({
         </div>
       </div>
 
+      {/* Çıktı Paketi Formatı Seçicisi */}
+      <div className="space-y-2.5 rounded-control border border-kd-border bg-kd-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span
+            id="kd-output-format-label"
+            className="text-xs font-semibold text-kd-text"
+          >
+            Çıktı Paketi Formatı
+          </span>
+          <span className="text-[11px] text-kd-text-muted">
+            Her iki format da aynı Argon2id + AES-256-GCM güvenliğini kullanır
+          </span>
+        </div>
+
+        <div
+          role="radiogroup"
+          aria-labelledby="kd-output-format-label"
+          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+        >
+          {OUTPUT_FORMAT_OPTIONS.map((option) => {
+            const isSelected = outputFormat === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                disabled={isBusy}
+                onClick={() => onOutputFormatChange(option.id)}
+                className={`group flex items-start gap-3 rounded-control border p-3.5 text-left transition-colors duration-150 disabled:opacity-50 ${
+                  isSelected
+                    ? 'border-kd-primary bg-kd-primary-soft/65 shadow-xs'
+                    : 'border-kd-border bg-kd-surface-subtle/60 hover:border-kd-border-strong hover:bg-kd-surface-subtle'
+                }`}
+              >
+                <div
+                  className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150 ${
+                    isSelected
+                      ? 'border-kd-primary/40 bg-kd-primary text-kd-primary-fg'
+                      : 'border-kd-border bg-kd-surface text-kd-text-muted group-hover:text-kd-text'
+                  }`}
+                >
+                  {option.id === 'kdoc' ? (
+                    <FileLock2
+                      className="h-4 w-4"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <MonitorSmartphone
+                      className="h-4 w-4"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-kd-text">
+                      <span className="font-mono text-kd-primary">
+                        {option.extLabel}
+                      </span>{' '}
+                      — {option.title}
+                    </span>
+                    {isSelected ? (
+                      <CheckCircle2
+                        className="h-4 w-4 shrink-0 text-kd-primary"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-kd-text-muted">
+                    {option.description}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Alfabe Profili + Anonim Dış Dosya Adı */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="space-y-1.5 rounded-control border border-kd-border bg-kd-surface p-3.5">
@@ -168,7 +287,8 @@ export function EncryptOptions({
               <p className="text-[11px] leading-relaxed text-kd-text-muted">
                 Dış dosya adı{' '}
                 <span className="font-mono text-kd-text">
-                  belge_&lt;hex&gt;.kdoc
+                  belge_&lt;hex&gt;
+                  {outputFormat === 'kdoc-html' ? '.kdoc.html' : '.kdoc'}
                 </span>{' '}
                 olarak önerilir; orijinal ad şifreli iç üst veride korunur.
               </p>

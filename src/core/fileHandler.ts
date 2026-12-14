@@ -3,6 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { KDOC_MAGIC_BYTES } from './container.js';
 import { KilitDocError } from './errors.js';
+import {
+  extractKdocFromHtml,
+  KDOC_HTML_EXTENSION,
+  KDOC_HTML_MIME_TYPE,
+} from './htmlPackager.js';
 
 export const SUPPORTED_DOCUMENT_EXTENSIONS = [
   '.pdf',
@@ -73,6 +78,8 @@ export const BLOCKED_EXECUTABLE_EXTENSIONS: ReadonlySet<string> = new Set([
 export const MAX_DOCUMENT_SIZE_BYTES = 100 * 1024 * 1024; // 100 MiB
 export const MAX_KDOC_CONTAINER_SIZE_BYTES =
   MAX_DOCUMENT_SIZE_BYTES + 256 * 1024; // 100 MiB belge + başlık + üst veri + tag payı
+export const MAX_KDOC_HTML_SIZE_BYTES =
+  Math.ceil((MAX_KDOC_CONTAINER_SIZE_BYTES * 4) / 3) + 2 * 1024 * 1024; // Base64 + gömülü HTML/JS payı
 
 const MAX_OUTPUT_FILENAME_LENGTH = 180;
 const TEXT_VALIDATION_SAMPLE_BYTES = 64 * 1024;
@@ -108,8 +115,8 @@ export interface ValidatedDocumentFile {
 export interface ValidatedKdocFile {
   readonly filePath: string;
   readonly name: string;
-  readonly ext: typeof KDOC_EXTENSION;
-  readonly mimeType: typeof KDOC_MIME_TYPE;
+  readonly ext: typeof KDOC_EXTENSION | typeof KDOC_HTML_EXTENSION;
+  readonly mimeType: typeof KDOC_MIME_TYPE | typeof KDOC_HTML_MIME_TYPE;
   readonly size: number;
   readonly buffer: Buffer;
 }
@@ -150,7 +157,19 @@ export function isKdocExtension(extOrPath: string): boolean {
   return normalizeExtension(extOrPath) === KDOC_EXTENSION;
 }
 
+export function isKdocHtmlExtension(extOrPath: string): boolean {
+  const trimmed = extOrPath.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  const base = path.win32.basename(trimmed).toLowerCase();
+  return base === KDOC_HTML_EXTENSION || base.endsWith(KDOC_HTML_EXTENSION);
+}
+
 export function getMimeTypeForExtension(extOrPath: string): string {
+  if (isKdocHtmlExtension(extOrPath)) {
+    return KDOC_HTML_MIME_TYPE;
+  }
   const ext = normalizeExtension(extOrPath);
   if (ext === KDOC_EXTENSION) {
     return KDOC_MIME_TYPE;
@@ -201,11 +220,11 @@ export function validateDocumentExtension(
 }
 
 /**
- * Çözülecek kapsayıcı dosyasının `.kdoc` uzantılı olduğunu doğrular.
+ * Çözülecek kapsayıcı dosyasının `.kdoc` veya `.kdoc.html` uzantılı olduğunu doğrular.
  */
 export function validateKdocExtension(
   filePathOrName: string,
-): typeof KDOC_EXTENSION {
+): typeof KDOC_EXTENSION | typeof KDOC_HTML_EXTENSION {
   if (
     typeof filePathOrName !== 'string' ||
     filePathOrName.trim().length === 0 ||
@@ -217,11 +236,15 @@ export function validateKdocExtension(
     );
   }
 
+  if (isKdocHtmlExtension(filePathOrName)) {
+    return KDOC_HTML_EXTENSION;
+  }
+
   const ext = normalizeExtension(filePathOrName);
   if (ext !== KDOC_EXTENSION) {
     throw new KilitDocError(
       'UNSUPPORTED_FILE_TYPE',
-      'Çözme işlemi için yalnızca .kdoc uzantılı şifreli kapsayıcı dosyaları kabul edilir.',
+      'Çözme işlemi için yalnızca .kdoc veya .kdoc.html uzantılı şifreli paketler kabul edilir.',
     );
   }
 
@@ -588,22 +611,30 @@ export function resolveSafeOutputPath(
 }
 
 /**
- * CSPRNG (`crypto.randomBytes(3)`) ile anonim dış kapsayıcı adı üretir: `belge_<6-hex>.kdoc`.
+ * CSPRNG (`crypto.randomBytes(3)`) ile anonim dış kapsayıcı adı üretir:
+ * `belge_<6-hex>.kdoc` veya `belge_<6-hex>.kdoc.html`.
  */
-export function generateAnonymousKdocFileName(): string {
+export function generateAnonymousKdocFileName(
+  extension: typeof KDOC_EXTENSION | typeof KDOC_HTML_EXTENSION = KDOC_EXTENSION,
+): string {
   const randomHex = crypto.randomBytes(3).toString('hex');
-  return `belge_${randomHex}${KDOC_EXTENSION}`;
+  return `belge_${randomHex}${extension}`;
 }
 
 /**
- * Şifreleme sonrası kaydetme diyalogu için güvenli `.kdoc` varsayılan dosya adı üretir.
+ * Şifreleme sonrası kaydetme diyalogu için güvenli `.kdoc` veya `.kdoc.html`
+ * varsayılan dosya adı üretir.
  */
 export function buildDefaultKdocFileName(
   inputFileName: string,
   anonymousOutputName: boolean,
+  outputFormat: 'kdoc' | 'kdoc-html' = 'kdoc',
 ): string {
+  const targetExtension =
+    outputFormat === 'kdoc-html' ? KDOC_HTML_EXTENSION : KDOC_EXTENSION;
+
   if (anonymousOutputName) {
-    return generateAnonymousKdocFileName();
+    return generateAnonymousKdocFileName(targetExtension);
   }
   const sanitizedInput = sanitizeOutputFileName(inputFileName, 'belge');
   const ext = path.posix.extname(sanitizedInput);
@@ -612,7 +643,7 @@ export function buildDefaultKdocFileName(
       ? sanitizedInput.slice(0, sanitizedInput.length - ext.length)
       : sanitizedInput;
   const safeStem = sanitizeOutputFileName(stem, 'belge');
-  return `${safeStem}${KDOC_EXTENSION}`;
+  return `${safeStem}${targetExtension}`;
 }
 
 /**
@@ -754,18 +785,51 @@ export async function readValidatedDocumentFile(
 }
 
 /**
- * Çözülecek `.kdoc` kapsayıcı dosyasını uzantı, boyut sınırı ve `KDOC` magic bytes
- * doğrulamalarıyla güvenli biçimde okur.
+ * Çözülecek `.kdoc` veya `.kdoc.html` kapsayıcı dosyasını uzantı, boyut sınırı
+ * ve `KDOC` magic bytes doğrulamalarıyla güvenli biçimde okur.
  */
 export async function readValidatedKdocFile(
   filePath: string,
-  maxBytes: number = MAX_KDOC_CONTAINER_SIZE_BYTES,
+  maxBytes?: number,
 ): Promise<ValidatedKdocFile> {
   const ext = validateKdocExtension(filePath);
+  const effectiveMaxBytes =
+    maxBytes ??
+    (ext === KDOC_HTML_EXTENSION
+      ? MAX_KDOC_HTML_SIZE_BYTES
+      : MAX_KDOC_CONTAINER_SIZE_BYTES);
   const { resolvedPath, buffer, size } = await readRegularFileWithinLimit(
     filePath,
-    maxBytes,
+    effectiveMaxBytes,
   );
+
+  if (ext === KDOC_HTML_EXTENSION) {
+    let kdocBuffer: Buffer | null = null;
+    try {
+      const htmlText = buffer.toString('utf8');
+      const extracted = extractKdocFromHtml(htmlText);
+      kdocBuffer = Buffer.from(
+        extracted.buffer,
+        extracted.byteOffset,
+        extracted.byteLength,
+      );
+      validateKdocMagicBytes(kdocBuffer);
+    } catch (error: unknown) {
+      kdocBuffer?.fill(0);
+      throw error;
+    } finally {
+      buffer.fill(0);
+    }
+
+    return {
+      filePath: resolvedPath,
+      name: path.basename(resolvedPath),
+      ext,
+      mimeType: KDOC_HTML_MIME_TYPE,
+      size,
+      buffer: kdocBuffer,
+    };
+  }
 
   try {
     validateKdocMagicBytes(buffer);
@@ -791,20 +855,22 @@ export async function inspectSelectableFile(
   filePath: string,
   mode: 'encrypt' | 'decrypt',
 ): Promise<InspectedFileInfo> {
-  const maxBytes =
-    mode === 'encrypt'
-      ? MAX_DOCUMENT_SIZE_BYTES
-      : MAX_KDOC_CONTAINER_SIZE_BYTES;
-
   let ext: string;
   let mimeType: string;
+  let maxBytes: number;
   if (mode === 'encrypt') {
     const meta = validateDocumentExtension(filePath);
     ext = meta.ext;
     mimeType = meta.mimeType;
+    maxBytes = MAX_DOCUMENT_SIZE_BYTES;
   } else {
     ext = validateKdocExtension(filePath);
-    mimeType = KDOC_MIME_TYPE;
+    mimeType =
+      ext === KDOC_HTML_EXTENSION ? KDOC_HTML_MIME_TYPE : KDOC_MIME_TYPE;
+    maxBytes =
+      ext === KDOC_HTML_EXTENSION
+        ? MAX_KDOC_HTML_SIZE_BYTES
+        : MAX_KDOC_CONTAINER_SIZE_BYTES;
   }
 
   const resolvedPath = path.resolve(filePath);

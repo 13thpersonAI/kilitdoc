@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { buildMain } from './build-main.mjs';
+import { buildOfflineDecryptor } from './build-offline-decryptor.mjs';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(currentDir, '..');
@@ -11,6 +12,7 @@ const require = createRequire(import.meta.url);
 const electronExecutable = require('electron');
 
 async function startDev() {
+  await buildOfflineDecryptor();
   await buildMain();
 
   const viteServer = await createServer({

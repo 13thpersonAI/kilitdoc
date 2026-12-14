@@ -19,6 +19,8 @@ export type IpcAlphabetProfileId =
 
 export type SelectFileMode = 'encrypt' | 'decrypt';
 
+export type EncryptOutputFormat = 'kdoc' | 'kdoc-html';
+
 export type OperationStage =
   | 'reading'
   | 'deriving-key'
@@ -59,6 +61,7 @@ export interface EncryptFileRequest {
   readonly keyLength: number;
   readonly alphabetProfile: IpcAlphabetProfileId;
   readonly anonymousOutputName: boolean;
+  readonly outputFormat?: EncryptOutputFormat;
   readonly operationId?: string;
 }
 
@@ -74,6 +77,7 @@ export type EncryptFileResult =
       readonly entropyBits: number;
       readonly keyLength: number;
       readonly alphabetProfile: IpcAlphabetProfileId;
+      readonly outputFormat: EncryptOutputFormat;
       readonly outputPath: string;
       readonly outputFileName: string;
       readonly outputSize: number;
