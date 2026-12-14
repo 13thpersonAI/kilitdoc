@@ -84,7 +84,7 @@ Her faz tamamlandığında ve tüm kabul ölçütleri (tip kontrolü, lint, biri
 
 | Faz | Durum | Faz Başlığı ve Bağlantı | Hedef Çıktılar | Tahmini Kapsam | Öncelikli İlkeler |
 | :---: | :---: | :--- | :--- | :---: | :--- |
-| **Faz 1** | `[ ]` | [faz-1.md — Proje Altyapısı, Electron Güvenlik Kabuğu ve Vite/React/Tailwind Kurulumu](./faz-1.md) | `package.json`, `tsconfig.json`, `vite.config.ts`, `eslint.config.*`, sertleştirilmiş Electron `main`/`preload` kabuğu, ağ engelleme ve temel React/Tailwind iskeleti | Orta (~1 sohbet) | Güvenlik, Performans |
+| **Faz 1** | `[x]` | [faz-1.md — Proje Altyapısı, Electron Güvenlik Kabuğu ve Vite/React/Tailwind Kurulumu](./faz-1.md) | `package.json`, `tsconfig.json`, `vite.config.ts`, `eslint.config.*`, sertleştirilmiş Electron `main`/`preload` kabuğu, ağ engelleme ve temel React/Tailwind iskeleti | Orta (~1 sohbet) | Güvenlik, Performans |
 | **Faz 2** | `[ ]` | [faz-2.md — Kriptografi Çekirdeği (`src/core`): CSPRNG (≥16/20 Karakter), Argon2id, AES-256-GCM ve `.kdoc` Kapsayıcı Formatı](./faz-2.md) | `src/core/` saf kriptografi modülleri (modulo-sapmasız CSPRNG, `node:crypto` Argon2id, AES-256-GCM + AAD, `.kdoc` ikili kodlayıcı/çözücü, KAT birim testleri) | Yüksek (~1 sohbet) | Güvenlik, Performans |
 | **Faz 3** | `[ ]` | [faz-3.md — Tek Seferlik Anahtar (View-Once), Bellek Temizleme, Güvenli IPC Köprüsü ve Dosya Yöneticisi](./faz-3.md) | View-Once anahtar yaşam döngüsü yöneticisi, `Buffer.fill(0)` zeroization, pano otomatik temizleme, atomik `.kdoc` dosya G/Ç ve tip-güvenli `contextBridge` IPC köprüsü | Orta-Yüksek (~1 sohbet) | Güvenlik, Performans, UX |
 | **Faz 4** | `[ ]` | [faz-4.md — Modern Yerel Kullanıcı Arayüzü (`src/ui`): A Kişisi Şifreleme & B Kişisi Çözme Akışı ve Tasarım Sistemi](./faz-4.md) | Tasarım tokenları, 3 adımlı A Kişisi şifreleme ekranı, View-Once anahtar kasası, 3 adımlı B Kişisi çözme ekranı, sürükle-bırak, erişilebilir Türkçe arayüz | Yüksek (~1 sohbet) | UX, Front-End Tasarım, Güvenlik |
@@ -93,7 +93,7 @@ Her faz tamamlandığında ve tüm kabul ölçütleri (tip kontrolü, lint, biri
 
 ### Faz Takip Kontrol Listesi (Özet TODO)
 
-- [ ] **Faz 1:** Proje Altyapısı, Electron Güvenlik Kabuğu ve Vite/React/Tailwind Kurulumu ([faz-1.md](./faz-1.md))
+- [x] **Faz 1:** Proje Altyapısı, Electron Güvenlik Kabuğu ve Vite/React/Tailwind Kurulumu ([faz-1.md](./faz-1.md))
 - [ ] **Faz 2:** Kriptografi Çekirdeği (`src/core`): CSPRNG (≥16/20 Karakter), Argon2id, AES-256-GCM ve `.kdoc` Kapsayıcı Formatı ([faz-2.md](./faz-2.md))
 - [ ] **Faz 3:** Tek Seferlik Anahtar (View-Once), Bellek Temizleme, Güvenli IPC Köprüsü ve Dosya Yöneticisi ([faz-3.md](./faz-3.md))
 - [ ] **Faz 4:** Modern Yerel Kullanıcı Arayüzü (`src/ui`): A Kişisi Şifreleme & B Kişisi Çözme Akışı ve Tasarım Sistemi ([faz-4.md](./faz-4.md))
