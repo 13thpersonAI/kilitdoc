@@ -89,7 +89,7 @@ Her faz tamamlandığında ve tüm kabul ölçütleri (tip kontrolü, lint, biri
 | **Faz 3** | `[x]` | [faz-3.md — Tek Seferlik Anahtar (View-Once), Bellek Temizleme, Güvenli IPC Köprüsü ve Dosya Yöneticisi](./faz-3.md) | View-Once anahtar yaşam döngüsü yöneticisi, `Buffer.fill(0)` zeroization, pano otomatik temizleme, atomik `.kdoc` dosya G/Ç ve tip-güvenli `contextBridge` IPC köprüsü | Orta-Yüksek (~1 sohbet) | Güvenlik, Performans, UX |
 | **Faz 4** | `[x]` | [faz-4.md — Modern Yerel Kullanıcı Arayüzü (`src/ui`): A Kişisi Şifreleme & B Kişisi Çözme Akışı ve Tasarım Sistemi](./faz-4.md) | Tasarım tokenları, 3 adımlı A Kişisi şifreleme ekranı, View-Once anahtar kasası, 3 adımlı B Kişisi çözme ekranı, sürükle-bırak, erişilebilir Türkçe arayüz | Yüksek (~1 sohbet) | UX, Front-End Tasarım, Güvenlik |
 | **Faz 5** | `[x]` | [faz-5.md — Opsiyonel Çevrimdışı `.kdoc.html` Sıfır-Kurulum Çözücü Paketi (Web Crypto API + `@noble/hashes` Argon2id)](./faz-5.md) | Tek dosya `.kdoc.html` üreticisi, tarayıcı içi Web Crypto AES-256-GCM + `@noble/hashes` Argon2id çözücü, katı CSP yalıtımı, `.kdoc` çapraz uyumluluk testi | Orta (~1 sohbet) | Güvenlik, UX, Front-End Tasarım |
-| **Faz 6** | `[ ]` | [faz-6.md — Kapsamlı Birim/Entegrasyon/Uç Durum Testleri, Performans Kıyaslamaları ve Yerel Paketleme Doğrulaması](./faz-6.md) | Sentetik `.pdf`/`.docx`/`.txt` uçtan uca testleri, bit-tahrifatı/yanlış anahtar red testleri, Argon2id/AES performans kıyaslamaları, yerel üretim derlemesi ve Aşama E/F hazırlığı | Orta-Yüksek (~1 sohbet) | Güvenlik, Performans, UX, Tasarım |
+| **Faz 6** | `[x]` | [faz-6.md — Kapsamlı Birim/Entegrasyon/Uç Durum Testleri, Performans Kıyaslamaları ve Yerel Paketleme Doğrulaması](./faz-6.md) | Sentetik `.pdf`/`.docx`/`.txt` uçtan uca testleri, bit-tahrifatı/yanlış anahtar red testleri, Argon2id/AES performans kıyaslamaları, yerel üretim derlemesi ve Aşama E/F hazırlığı | Orta-Yüksek (~1 sohbet) | Güvenlik, Performans, UX, Tasarım |
 
 ### Faz Takip Kontrol Listesi (Özet TODO)
 
@@ -98,7 +98,7 @@ Her faz tamamlandığında ve tüm kabul ölçütleri (tip kontrolü, lint, biri
 - [x] **Faz 3:** Tek Seferlik Anahtar (View-Once), Bellek Temizleme, Güvenli IPC Köprüsü ve Dosya Yöneticisi ([faz-3.md](./faz-3.md))
 - [x] **Faz 4:** Modern Yerel Kullanıcı Arayüzü (`src/ui`): A Kişisi Şifreleme & B Kişisi Çözme Akışı ve Tasarım Sistemi ([faz-4.md](./faz-4.md))
 - [x] **Faz 5:** Opsiyonel Çevrimdışı `.kdoc.html` Sıfır-Kurulum Çözücü Paketi (Web Crypto API + `@noble/hashes` Argon2id) ([faz-5.md](./faz-5.md))
-- [ ] **Faz 6:** Kapsamlı Birim/Entegrasyon/Uç Durum Testleri, Performans Kıyaslamaları ve Yerel Paketleme Doğrulaması ([faz-6.md](./faz-6.md))
+- [x] **Faz 6:** Kapsamlı Birim/Entegrasyon/Uç Durum Testleri, Performans Kıyaslamaları ve Yerel Paketleme Doğrulaması ([faz-6.md](./faz-6.md))
 
 ---
 
