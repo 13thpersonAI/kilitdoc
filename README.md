@@ -6,7 +6,7 @@
 
 [![GitHub Repo](https://img.shields.io/badge/GitHub-13thpersonAI%2Fkilitdoc-181717?style=flat-square&logo=github)](https://github.com/13thpersonAI/kilitdoc)
 [![Lisans: MIT](https://img.shields.io/badge/Lisans-MIT-2ea44f?style=flat-square)](./LICENSE)
-[![Proje Aşaması](https://img.shields.io/badge/A%C5%9Fama-A%2C%20B%20%26%20C%20Tamamland%C4%B1-0969da?style=flat-square)](#proje-gelistirme-asamalari)
+[![Proje Aşaması](https://img.shields.io/badge/A%C5%9Fama-A%2C%20B%2C%20C%20%26%20D%20Tamamland%C4%B1-0969da?style=flat-square)](#proje-gelistirme-asamalari)
 [![Çalışma Modeli](https://img.shields.io/badge/%C3%87al%C4%B1%C5%9Fma%20Modeli-Yerel%20%2F%20Sunucusuz%20%2F%20Zero--Knowledge-6f42c1?style=flat-square)](./SECURITY.md)
 [![Kriptografi](https://img.shields.io/badge/Kriptografi-AES--256--GCM%20%2B%20Argon2id-d73a49?style=flat-square)](./PROJE_MAKALESI.md)
 
@@ -62,7 +62,7 @@ Aşağıdaki tablo, **Bartın Üniversitesi • Bartın Meslek Yüksekokulu • 
 | **A** | **Proje Dosyası Hazırlığı:** Kapak sayfası, klasör hiyerarşisi, GitHub bağlantıları ve dokümantasyon yapısının eksiksiz oluşturulması | [KAPAK_SAYFASI.md](./KAPAK_SAYFASI.md), [docs/](./docs/DOKUMANTASYON_YAPISI.md), [SECURITY.md](./SECURITY.md), [CONTRIBUTING.md](./CONTRIBUTING.md), [LICENSE](./LICENSE) | ✅ Tamamlandı *(İncelemeye Hazır)* |
 | **B** | **Proje Makalesi Kapsamı:** Problem tanımı, çözüm mimarisi, hedef kitle, kazanımlar, kriptografik tasarım, güvenlik analizi ve karşılaştırmalı değerlendirme | [PROJE_MAKALESI.md](./PROJE_MAKALESI.md) | ✅ Tamamlandı *(İncelemeye Hazır)* |
 | **C** | **Yol Haritası (Roadmap) & AI Kuralları:** Faz faz TODO (`.md`), kilitli teknoloji sürümleri, token dostu ayrı faz dosyaları (`faz-1.md`..`faz-6.md`), 4 temel ilke (Güvenlik, Performans/Hız, UX, Front-End Tasarım) ve `.cursor/rules` + `.agents/rules` + GitHub akışı | [roadmap/YOL_HARITASI.md](./roadmap/YOL_HARITASI.md), [roadmap/TEKNOLOJI_YIGINI.md](./roadmap/TEKNOLOJI_YIGINI.md), [AGENTS.md](./AGENTS.md), `.cursor/rules/`, `.agents/rules/` | ✅ Tamamlandı *(İncelemeye Hazır)* |
-| **D** | **Uygulama Geliştirme ve Kodlama:** Kriptografi çekirdeği (`src/core/`), yerel arayüz (`src/ui/`), `.kdoc` kapsayıcı ve opsiyonel `.kdoc.html` çözücü geliştirilmesi | `src/core/`, `src/ui/` | 📋 Planlandı |
+| **D** | **Fazların Sırayla Çalıştırılması ve Uygulama Geliştirme:** Her faz ayrı sohbette çalıştırıldı (`Faz 1`–`Faz 6`); kriptografi çekirdeği (`src/core/`), güvenli Electron kabuğu (`src/main/`), yerel UI (`src/ui/`), `.kdoc`/`.kdoc.html` çözücü, yerel açılış (`1.03s`) ve **91/91** fonksiyonel/uç-durum testi doğrulandı | [docs/ASAMA_D_DOGRULAMA_RAPORU.md](./docs/ASAMA_D_DOGRULAMA_RAPORU.md), `src/`, `tests/`, `samples/` | ✅ Tamamlandı *(İncelemeye Hazır)* |
 | **E** | **Test, Doğrulama ve Güvenlik Denetimi:** Birim testleri, entegrasyon testleri, kriptografik test vektörleri, bozulmuş dosya ve yanlış anahtar senaryoları | `tests/`, `samples/` | 📋 Planlandı |
 | **F** | **Sonuçlandırma, Paketleme ve Sunum:** Sürüm paketlemesi, son kullanıcı kılavuzu, akademik sunum materyalleri ve nihai teslim | [Releases](https://github.com/13thpersonAI/kilitdoc/releases), `assets/` | 📋 Planlandı |
 
@@ -149,6 +149,7 @@ Proje kapsamındaki tüm temel belgelere aşağıdaki göreli bağlantılardan d
 - 🗺️ **[roadmap/YOL_HARITASI.md](./roadmap/YOL_HARITASI.md)** — Aşama C ana yol haritası, token dostu `faz-1.md`..`faz-6.md` planı ve 4 temel ilke öncelik matrisi.
 - ⚙️ **[roadmap/TEKNOLOJI_YIGINI.md](./roadmap/TEKNOLOJI_YIGINI.md)** — Doğrulanmış ve kilitlenmiş teknoloji sürümleri, Electron/CSP sertleştirmesi ve PowerShell komut standartları.
 - 🤖 **[AGENTS.md](./AGENTS.md)** — Merkezi AI kodlama asistanı rehberi, `.cursor/rules/` ve `.agents/rules/` haritası.
+- ✅ **[docs/ASAMA_D_DOGRULAMA_RAPORU.md](./docs/ASAMA_D_DOGRULAMA_RAPORU.md)** — Aşama D (D-a/D-b/D-c) ayrı sohbet kayıtları, yerel Electron açılış doğrulaması, 91/91 test ve performans sonuçları.
 - 🗂️ **[docs/DOKUMANTASYON_YAPISI.md](./docs/DOKUMANTASYON_YAPISI.md)** — Tüm proje belgelerinin kapsamı, hedef kitlesi, aşama eşleştirmesi ve güncelleme ilkeleri.
 - 🏗️ **[docs/KLASOR_HIYERARSISI.md](./docs/KLASOR_HIYERARSISI.md)** — Dizin sorumlulukları, dosya adlandırma kuralları ve Aşama C–F genişleme planı.
 - 🌿 **[docs/GITHUB_YAPISI.md](./docs/GITHUB_YAPISI.md)** — Dal (branch) stratejisi, Conventional Commits standardı, Issue/PR yönetimi ve sürüm etiketleme rehberi.
