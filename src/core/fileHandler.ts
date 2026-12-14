@@ -1,0 +1,837 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { KDOC_MAGIC_BYTES } from './container.js';
+import { KilitDocError } from './errors.js';
+
+export const SUPPORTED_DOCUMENT_EXTENSIONS = [
+  '.pdf',
+  '.docx',
+  '.doc',
+  '.txt',
+  '.md',
+  '.rtf',
+  '.csv',
+] as const;
+
+export type SupportedDocumentExtension =
+  (typeof SUPPORTED_DOCUMENT_EXTENSIONS)[number];
+
+export const KDOC_EXTENSION = '.kdoc' as const;
+
+export const DOCUMENT_MIME_TYPES: Readonly<
+  Record<SupportedDocumentExtension, string>
+> = Object.freeze({
+  '.pdf': 'application/pdf',
+  '.docx':
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.doc': 'application/msword',
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.rtf': 'application/rtf',
+  '.csv': 'text/csv',
+});
+
+export const KDOC_MIME_TYPE = 'application/vnd.kilitdoc.container' as const;
+
+/**
+ * Açıkça engellenen çalıştırılabilir / betik uzantıları (beyaz listeye ek derinlik savunması).
+ */
+export const BLOCKED_EXECUTABLE_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.exe',
+  '.bat',
+  '.cmd',
+  '.com',
+  '.ps1',
+  '.psm1',
+  '.psd1',
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.msi',
+  '.msp',
+  '.dll',
+  '.so',
+  '.dylib',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.vbs',
+  '.vbe',
+  '.wsf',
+  '.wsh',
+  '.scr',
+  '.pif',
+  '.jar',
+  '.app',
+  '.dmg',
+  '.pkg',
+  '.hta',
+  '.reg',
+]);
+
+export const MAX_DOCUMENT_SIZE_BYTES = 100 * 1024 * 1024; // 100 MiB
+export const MAX_KDOC_CONTAINER_SIZE_BYTES =
+  MAX_DOCUMENT_SIZE_BYTES + 256 * 1024; // 100 MiB belge + başlık + üst veri + tag payı
+
+const MAX_OUTPUT_FILENAME_LENGTH = 180;
+const TEXT_VALIDATION_SAMPLE_BYTES = 64 * 1024;
+
+// Magic byte imzaları
+const PDF_MAGIC = Buffer.from('%PDF-', 'ascii');
+const ZIP_LOCAL_HEADER_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+const ZIP_EMPTY_ARCHIVE_MAGIC = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+const OLE2_MAGIC = Buffer.from([
+  0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1,
+]);
+const RTF_MAGIC = Buffer.from('{\\rtf', 'ascii');
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
+
+const WINDOWS_RESERVED_DEVICE_REGEX = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+const WINDOWS_FORBIDDEN_CHARS_REGEX = /[<>:"/\\|?*]/g;
+
+export interface ValidatedDocumentMeta {
+  readonly ext: SupportedDocumentExtension;
+  readonly mimeType: string;
+}
+
+export interface ValidatedDocumentFile {
+  readonly filePath: string;
+  readonly name: string;
+  readonly ext: SupportedDocumentExtension;
+  readonly mimeType: string;
+  readonly size: number;
+  readonly buffer: Buffer;
+}
+
+export interface ValidatedKdocFile {
+  readonly filePath: string;
+  readonly name: string;
+  readonly ext: typeof KDOC_EXTENSION;
+  readonly mimeType: typeof KDOC_MIME_TYPE;
+  readonly size: number;
+  readonly buffer: Buffer;
+}
+
+export interface InspectedFileInfo {
+  readonly filePath: string;
+  readonly name: string;
+  readonly ext: string;
+  readonly mimeType: string;
+  readonly size: number;
+}
+
+function normalizeExtension(extOrPath: string): string {
+  const trimmed = extOrPath.trim();
+  if (trimmed.length === 0) {
+    return '';
+  }
+  if (trimmed.startsWith('.') && !trimmed.includes('/') && !trimmed.includes('\\')) {
+    return trimmed.toLowerCase();
+  }
+  const base = path.win32.basename(trimmed);
+  return path.win32.extname(base).toLowerCase();
+}
+
+export function isSupportedDocumentExtension(
+  extOrPath: string,
+): extOrPath is SupportedDocumentExtension {
+  const ext = normalizeExtension(extOrPath);
+  return Object.hasOwn(DOCUMENT_MIME_TYPES, ext);
+}
+
+export function isExecutableExtension(extOrPath: string): boolean {
+  const ext = normalizeExtension(extOrPath);
+  return BLOCKED_EXECUTABLE_EXTENSIONS.has(ext);
+}
+
+export function isKdocExtension(extOrPath: string): boolean {
+  return normalizeExtension(extOrPath) === KDOC_EXTENSION;
+}
+
+export function getMimeTypeForExtension(extOrPath: string): string {
+  const ext = normalizeExtension(extOrPath);
+  if (ext === KDOC_EXTENSION) {
+    return KDOC_MIME_TYPE;
+  }
+  if (Object.hasOwn(DOCUMENT_MIME_TYPES, ext)) {
+    return DOCUMENT_MIME_TYPES[ext as SupportedDocumentExtension];
+  }
+  return 'application/octet-stream';
+}
+
+/**
+ * Şifrelenecek belge uzantısını beyaz listeye ve çalıştırılabilir kara listesine göre doğrular.
+ */
+export function validateDocumentExtension(
+  filePathOrName: string,
+): ValidatedDocumentMeta {
+  if (
+    typeof filePathOrName !== 'string' ||
+    filePathOrName.trim().length === 0 ||
+    filePathOrName.includes('\0')
+  ) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'Geçersiz dosya yolu belirtildi.',
+    );
+  }
+
+  const ext = normalizeExtension(filePathOrName);
+  if (BLOCKED_EXECUTABLE_EXTENSIONS.has(ext)) {
+    throw new KilitDocError(
+      'UNSUPPORTED_FILE_TYPE',
+      'Çalıştırılabilir veya betik dosyaları güvenlik gereği şifrelenemez.',
+    );
+  }
+
+  if (!Object.hasOwn(DOCUMENT_MIME_TYPES, ext)) {
+    throw new KilitDocError(
+      'UNSUPPORTED_FILE_TYPE',
+      'Desteklenmeyen dosya uzantısı. Yalnızca PDF, DOCX, DOC, TXT, MD, RTF ve CSV belgeleri desteklenir.',
+    );
+  }
+
+  const typedExt = ext as SupportedDocumentExtension;
+  return {
+    ext: typedExt,
+    mimeType: DOCUMENT_MIME_TYPES[typedExt],
+  };
+}
+
+/**
+ * Çözülecek kapsayıcı dosyasının `.kdoc` uzantılı olduğunu doğrular.
+ */
+export function validateKdocExtension(
+  filePathOrName: string,
+): typeof KDOC_EXTENSION {
+  if (
+    typeof filePathOrName !== 'string' ||
+    filePathOrName.trim().length === 0 ||
+    filePathOrName.includes('\0')
+  ) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'Geçersiz kapsayıcı dosya yolu belirtildi.',
+    );
+  }
+
+  const ext = normalizeExtension(filePathOrName);
+  if (ext !== KDOC_EXTENSION) {
+    throw new KilitDocError(
+      'UNSUPPORTED_FILE_TYPE',
+      'Çözme işlemi için yalnızca .kdoc uzantılı şifreli kapsayıcı dosyaları kabul edilir.',
+    );
+  }
+
+  return KDOC_EXTENSION;
+}
+
+/**
+ * Dosya boyutunun sıfırdan büyük ve izin verilen üst sınır içinde olduğunu doğrular.
+ */
+export function validateFileSize(
+  sizeBytes: number,
+  maxBytes: number = MAX_DOCUMENT_SIZE_BYTES,
+): void {
+  if (
+    typeof sizeBytes !== 'number' ||
+    !Number.isSafeInteger(sizeBytes) ||
+    sizeBytes < 0
+  ) {
+    throw new KilitDocError(
+      'INVALID_FORMAT',
+      'Dosya boyutu geçersiz.',
+    );
+  }
+
+  if (sizeBytes === 0) {
+    throw new KilitDocError(
+      'EMPTY_FILE',
+      'Boş (0 bayt) dosyalar işlenemez.',
+    );
+  }
+
+  if (sizeBytes > maxBytes) {
+    const maxMiB = Math.floor(maxBytes / (1024 * 1024));
+    throw new KilitDocError(
+      'FILE_TOO_LARGE',
+      `Dosya boyutu izin verilen ${maxMiB} MiB üst sınırını aşıyor.`,
+    );
+  }
+}
+
+function startsWithBytes(
+  data: Uint8Array,
+  prefix: Uint8Array,
+  offset = 0,
+): boolean {
+  if (offset < 0 || data.byteLength < offset + prefix.byteLength) {
+    return false;
+  }
+  for (let i = 0; i < prefix.byteLength; i += 1) {
+    if (data[offset + i] !== prefix[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function stripUtf8BomOffset(data: Uint8Array): number {
+  return startsWithBytes(data, UTF8_BOM, 0) ? UTF8_BOM.byteLength : 0;
+}
+
+function trimTrailingIncompleteUtf8(slice: Uint8Array): Uint8Array {
+  if (slice.byteLength === 0) {
+    return slice;
+  }
+  // Örnekleme penceresi çok-baytlı UTF-8 karakterin ortasında kesildiyse son eksik diziyi kırp
+  let end = slice.byteLength;
+  const minScan = Math.max(0, end - 4);
+  let leadIndex = end - 1;
+  while (leadIndex >= minScan) {
+    const b = slice[leadIndex];
+    if (b === undefined) {
+      break;
+    }
+    // Continuation byte: 10xxxxxx (0x80..0xBF)
+    if ((b & 0xc0) !== 0x80) {
+      let expectedLen = 1;
+      if ((b & 0x80) === 0x00) {
+        expectedLen = 1;
+      } else if ((b & 0xe0) === 0xc0) {
+        expectedLen = 2;
+      } else if ((b & 0xf0) === 0xe0) {
+        expectedLen = 3;
+      } else if ((b & 0xf8) === 0xf0) {
+        expectedLen = 4;
+      }
+      if (leadIndex + expectedLen > end) {
+        end = leadIndex;
+      }
+      break;
+    }
+    leadIndex -= 1;
+  }
+  return slice.subarray(0, end);
+}
+
+function validateUtf8TextContent(data: Uint8Array): void {
+  if (startsWithBytes(data, ELF_MAGIC, 0)) {
+    throw new KilitDocError(
+      'UNSUPPORTED_FILE_TYPE',
+      'İkili/çalıştırılabilir içerik metin belgesi olarak kabul edilemez.',
+    );
+  }
+
+  const isSampled = data.byteLength > TEXT_VALIDATION_SAMPLE_BYTES;
+  const rawSample = isSampled
+    ? data.subarray(0, TEXT_VALIDATION_SAMPLE_BYTES)
+    : data;
+  const sample = isSampled ? trimTrailingIncompleteUtf8(rawSample) : rawSample;
+
+  for (let i = 0; i < sample.byteLength; i += 1) {
+    if (sample[i] === 0x00) {
+      throw new KilitDocError(
+        'UNSUPPORTED_FILE_TYPE',
+        'Metin belgesi geçersiz ikili bayt (null byte) içeriyor.',
+      );
+    }
+  }
+
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  try {
+    decoder.decode(sample);
+  } catch {
+    throw new KilitDocError(
+      'UNSUPPORTED_FILE_TYPE',
+      'Metin belgesi geçerli UTF-8 kodlamasına sahip değil.',
+    );
+  }
+}
+
+/**
+ * Belge içeriğinin beyan edilen uzantıyla uyumlu temel dosya başlığına (magic bytes)
+ * veya geçerli UTF-8 metin yapısına sahip olduğunu doğrular.
+ */
+export function validateDocumentContent(
+  ext: SupportedDocumentExtension,
+  data: Buffer | Uint8Array,
+): void {
+  if (data.byteLength === 0) {
+    throw new KilitDocError(
+      'EMPTY_FILE',
+      'Boş belge içeriği doğrulanamaz.',
+    );
+  }
+
+  switch (ext) {
+    case '.pdf': {
+      const scanLimit = Math.min(data.byteLength, 1024);
+      const headerView = Buffer.from(data.buffer, data.byteOffset, scanLimit);
+      const pdfIndex = headerView.indexOf(PDF_MAGIC);
+      if (pdfIndex < 0) {
+        throw new KilitDocError(
+          'UNSUPPORTED_FILE_TYPE',
+          'PDF dosyası geçerli %PDF- başlık imzasına sahip değil.',
+        );
+      }
+      return;
+    }
+
+    case '.docx': {
+      const validZip =
+        startsWithBytes(data, ZIP_LOCAL_HEADER_MAGIC, 0) ||
+        startsWithBytes(data, ZIP_EMPTY_ARCHIVE_MAGIC, 0);
+      if (!validZip) {
+        throw new KilitDocError(
+          'UNSUPPORTED_FILE_TYPE',
+          'DOCX dosyası geçerli OOXML/ZIP başlık imzasına sahip değil.',
+        );
+      }
+      return;
+    }
+
+    case '.doc': {
+      const offset = stripUtf8BomOffset(data);
+      const validDoc =
+        startsWithBytes(data, OLE2_MAGIC, 0) ||
+        startsWithBytes(data, RTF_MAGIC, offset);
+      if (!validDoc) {
+        throw new KilitDocError(
+          'UNSUPPORTED_FILE_TYPE',
+          'DOC dosyası geçerli OLE2/Word başlık imzasına sahip değil.',
+        );
+      }
+      return;
+    }
+
+    case '.rtf': {
+      const offset = stripUtf8BomOffset(data);
+      if (!startsWithBytes(data, RTF_MAGIC, offset)) {
+        throw new KilitDocError(
+          'UNSUPPORTED_FILE_TYPE',
+          'RTF dosyası geçerli {\\rtf başlık imzasına sahip değil.',
+        );
+      }
+      return;
+    }
+
+    case '.txt':
+    case '.md':
+    case '.csv': {
+      validateUtf8TextContent(data);
+      return;
+    }
+  }
+}
+
+/**
+ * `.kdoc` dosyasının ilk 4 baytında `KDOC` sihirli imzasını doğrular.
+ */
+export function validateKdocMagicBytes(data: Buffer | Uint8Array): void {
+  if (!startsWithBytes(data, KDOC_MAGIC_BYTES, 0)) {
+    throw new KilitDocError(
+      'INVALID_FORMAT',
+      'Seçilen dosya geçerli bir KilitDoc (.kdoc) başlık imzasına sahip değil.',
+    );
+  }
+}
+
+function stripControlChars(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) {
+      out += value[i];
+    }
+  }
+  return out;
+}
+
+/**
+ * Çözülen veya önerilen dosya adını path traversal (`..`, `/`, `\`), null byte,
+ * kontrol karakterleri, Windows yasaklı karakterleri ve Windows cihaz adlarına
+ * (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`) karşı tamamen temizler.
+ */
+export function sanitizeOutputFileName(
+  rawName: string,
+  fallbackBase = 'belge',
+  fallbackExt = '',
+): string {
+  const safeFallbackBase =
+    fallbackBase.replace(/[^a-zA-Z0-9_-]/g, '') || 'belge';
+  const safeFallbackExt = /^\.[a-zA-Z0-9]{1,12}$/.test(fallbackExt)
+    ? fallbackExt.toLowerCase()
+    : '';
+
+  if (typeof rawName !== 'string' || rawName.trim().length === 0) {
+    return `${safeFallbackBase}${safeFallbackExt}`;
+  }
+
+  // Null byte ve kontrol karakterlerini temizle
+  const withoutControls = stripControlChars(rawName);
+
+  // Hem Windows (\) hem POSIX (/) yol ayırıcılarını dikkate alarak son segmenti al
+  const winBase = path.win32.basename(withoutControls);
+  const base = path.posix.basename(winBase);
+
+  // Windows yasaklı karakterleri alt çizgiye dönüştür
+  let cleaned = base.replace(WINDOWS_FORBIDDEN_CHARS_REGEX, '_');
+
+  // Art arda gelen ".." dizilerini kır (ör. "..evil..pdf" -> "_evil_pdf")
+  while (cleaned.includes('..')) {
+    cleaned = cleaned.replace(/\.\./g, '_');
+  }
+
+  // Windows'ta güvenlik sorunu yaratan baştaki/sondaki nokta ve boşlukları temizle
+  cleaned = cleaned.replace(/^[\s.]+|[\s.]+$/g, '');
+
+  if (cleaned.length === 0 || /^_+$/.test(cleaned)) {
+    return `${safeFallbackBase}${safeFallbackExt}`;
+  }
+
+  // Kök adı ve uzantıyı ayır
+  const ext = path.posix.extname(cleaned);
+  let stem = ext.length > 0 ? cleaned.slice(0, cleaned.length - ext.length) : cleaned;
+  let finalExt = ext.replace(/[\s.]+$/g, '');
+
+  // Yalnızca uzantı gibi görünen durum (ör. ".env" temizlendikten sonra stem boşsa)
+  if (stem.trim().length === 0) {
+    stem = safeFallbackBase;
+    if (finalExt.length === 0) {
+      finalExt = safeFallbackExt;
+    }
+  }
+
+  // Windows yasaklı cihaz adları (CON, PRN, AUX, NUL, COM1..9, LPT1..9)
+  // Nokta içeren alt bileşenlerde de Windows cihaz adı kuralı tetiklenebilir (ör. CON.txt.pdf)
+  const firstDotSegment = stem.split('.')[0] ?? stem;
+  if (
+    WINDOWS_RESERVED_DEVICE_REGEX.test(stem.trim()) ||
+    WINDOWS_RESERVED_DEVICE_REGEX.test(firstDotSegment.trim())
+  ) {
+    stem = `doc_${stem}`;
+  }
+
+  // Azami uzunluk koruması (uzantıyı koruyarak kırp)
+  let result = `${stem}${finalExt}`;
+  if (result.length > MAX_OUTPUT_FILENAME_LENGTH) {
+    const allowedStemLength = Math.max(
+      1,
+      MAX_OUTPUT_FILENAME_LENGTH - finalExt.length,
+    );
+    result = `${stem.slice(0, allowedStemLength).replace(/[\s.]+$/g, '') || safeFallbackBase}${finalExt}`;
+  }
+
+  return result;
+}
+
+/**
+ * Temizlenmiş dosya adının hedef dizin dışına kaçmadığını `path.resolve()` ile doğrular.
+ */
+export function resolveSafeOutputPath(
+  targetDir: string,
+  sanitizedFileName: string,
+): string {
+  if (
+    typeof targetDir !== 'string' ||
+    targetDir.trim().length === 0 ||
+    targetDir.includes('\0')
+  ) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'Geçersiz hedef dizin yolu belirtildi.',
+    );
+  }
+
+  if (
+    typeof sanitizedFileName !== 'string' ||
+    sanitizedFileName.trim().length === 0 ||
+    sanitizedFileName.includes('\0') ||
+    sanitizedFileName.includes('/') ||
+    sanitizedFileName.includes('\\') ||
+    sanitizedFileName === '.' ||
+    sanitizedFileName === '..' ||
+    path.win32.basename(sanitizedFileName) !== sanitizedFileName
+  ) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'Çıktı dosya adı geçersiz yol bileşeni içeriyor.',
+    );
+  }
+
+  const resolvedDir = path.resolve(targetDir);
+  const resolvedTarget = path.resolve(resolvedDir, sanitizedFileName);
+  const relative = path.relative(resolvedDir, resolvedTarget);
+
+  if (
+    relative.length === 0 ||
+    relative === '.' ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    relative.startsWith('../') ||
+    relative.startsWith('..\\') ||
+    path.isAbsolute(relative) ||
+    relative.includes(path.sep) ||
+    relative.includes('/') ||
+    relative.includes('\\')
+  ) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'Hedef dosya yolu seçilen dizin sınırlarının dışına çıkamaz.',
+    );
+  }
+
+  return resolvedTarget;
+}
+
+/**
+ * CSPRNG (`crypto.randomBytes(3)`) ile anonim dış kapsayıcı adı üretir: `belge_<6-hex>.kdoc`.
+ */
+export function generateAnonymousKdocFileName(): string {
+  const randomHex = crypto.randomBytes(3).toString('hex');
+  return `belge_${randomHex}${KDOC_EXTENSION}`;
+}
+
+/**
+ * Şifreleme sonrası kaydetme diyalogu için güvenli `.kdoc` varsayılan dosya adı üretir.
+ */
+export function buildDefaultKdocFileName(
+  inputFileName: string,
+  anonymousOutputName: boolean,
+): string {
+  if (anonymousOutputName) {
+    return generateAnonymousKdocFileName();
+  }
+  const sanitizedInput = sanitizeOutputFileName(inputFileName, 'belge');
+  const ext = path.posix.extname(sanitizedInput);
+  const stem =
+    ext.length > 0
+      ? sanitizedInput.slice(0, sanitizedInput.length - ext.length)
+      : sanitizedInput;
+  const safeStem = sanitizeOutputFileName(stem, 'belge');
+  return `${safeStem}${KDOC_EXTENSION}`;
+}
+
+/**
+ * Aynı dizinde benzersiz bir geçici dosyaya (`wx` + `0o600`) yazar, `sync()` ile diske
+ * boşaltır ve atomik `rename` ile hedefe taşır. Hata anında geçici artığı temizler.
+ */
+export async function writeFileAtomic(
+  targetPath: string,
+  data: Buffer | Uint8Array,
+): Promise<void> {
+  if (
+    typeof targetPath !== 'string' ||
+    targetPath.trim().length === 0 ||
+    targetPath.includes('\0')
+  ) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'Atomik yazma için geçersiz hedef dosya yolu.',
+    );
+  }
+
+  const resolvedTarget = path.resolve(targetPath);
+  const dir = path.dirname(resolvedTarget);
+  const baseName = path.basename(resolvedTarget);
+  const randomSuffix = crypto.randomBytes(8).toString('hex');
+  const tempPath = path.join(dir, `${baseName}.tmp-${randomSuffix}`);
+
+  let handle: fs.FileHandle | null = null;
+  let tempCreated = false;
+
+  try {
+    handle = await fs.open(tempPath, 'wx', 0o600);
+    tempCreated = true;
+    await handle.writeFile(data);
+    await handle.sync();
+    await handle.close();
+    handle = null;
+
+    await fs.rename(tempPath, resolvedTarget);
+    tempCreated = false;
+  } catch (error: unknown) {
+    if (handle !== null) {
+      await handle.close().catch(() => undefined);
+    }
+    if (tempCreated) {
+      await fs.unlink(tempPath).catch(() => undefined);
+    }
+    if (error instanceof KilitDocError) {
+      throw error;
+    }
+    throw new KilitDocError(
+      'FILE_IO_ERROR',
+      'Dosya atomik olarak diske yazılamadı. Hedef konumun yazılabilir olduğundan emin olun.',
+    );
+  }
+}
+
+async function readRegularFileWithinLimit(
+  filePath: string,
+  maxBytes: number,
+): Promise<{ readonly resolvedPath: string; readonly buffer: Buffer; readonly size: number }> {
+  if (
+    typeof filePath !== 'string' ||
+    filePath.trim().length === 0 ||
+    filePath.includes('\0')
+  ) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'Geçersiz dosya yolu belirtildi.',
+    );
+  }
+
+  const resolvedPath = path.resolve(filePath);
+  let handle: fs.FileHandle | null = null;
+
+  try {
+    handle = await fs.open(resolvedPath, 'r');
+    const stats = await handle.stat();
+    if (!stats.isFile()) {
+      throw new KilitDocError(
+        'INVALID_FILE_PATH',
+        'Seçilen yol düzenli bir dosya değil.',
+      );
+    }
+    validateFileSize(stats.size, maxBytes);
+
+    const buffer = await handle.readFile();
+    validateFileSize(buffer.byteLength, maxBytes);
+
+    return {
+      resolvedPath,
+      buffer,
+      size: buffer.byteLength,
+    };
+  } catch (error: unknown) {
+    if (error instanceof KilitDocError) {
+      throw error;
+    }
+    throw new KilitDocError(
+      'FILE_IO_ERROR',
+      'Dosya okunamadı veya erişim izni reddedildi.',
+    );
+  } finally {
+    if (handle !== null) {
+      await handle.close().catch(() => undefined);
+    }
+  }
+}
+
+/**
+ * Şifrelenecek belgeyi uzantı beyaz listesi, boyut sınırı ve içerik (magic bytes / UTF-8)
+ * doğrulamalarıyla güvenli biçimde belleğe okur.
+ */
+export async function readValidatedDocumentFile(
+  filePath: string,
+  maxBytes: number = MAX_DOCUMENT_SIZE_BYTES,
+): Promise<ValidatedDocumentFile> {
+  const { ext, mimeType } = validateDocumentExtension(filePath);
+  const { resolvedPath, buffer, size } = await readRegularFileWithinLimit(
+    filePath,
+    maxBytes,
+  );
+
+  try {
+    validateDocumentContent(ext, buffer);
+  } catch (error: unknown) {
+    buffer.fill(0);
+    throw error;
+  }
+
+  return {
+    filePath: resolvedPath,
+    name: path.basename(resolvedPath),
+    ext,
+    mimeType,
+    size,
+    buffer,
+  };
+}
+
+/**
+ * Çözülecek `.kdoc` kapsayıcı dosyasını uzantı, boyut sınırı ve `KDOC` magic bytes
+ * doğrulamalarıyla güvenli biçimde okur.
+ */
+export async function readValidatedKdocFile(
+  filePath: string,
+  maxBytes: number = MAX_KDOC_CONTAINER_SIZE_BYTES,
+): Promise<ValidatedKdocFile> {
+  const ext = validateKdocExtension(filePath);
+  const { resolvedPath, buffer, size } = await readRegularFileWithinLimit(
+    filePath,
+    maxBytes,
+  );
+
+  try {
+    validateKdocMagicBytes(buffer);
+  } catch (error: unknown) {
+    buffer.fill(0);
+    throw error;
+  }
+
+  return {
+    filePath: resolvedPath,
+    name: path.basename(resolvedPath),
+    ext,
+    mimeType: KDOC_MIME_TYPE,
+    size,
+    buffer,
+  };
+}
+
+/**
+ * Seçim diyalogundan dönen dosyanın metadata bilgilerini (içeriği tam okumadan) doğrular.
+ */
+export async function inspectSelectableFile(
+  filePath: string,
+  mode: 'encrypt' | 'decrypt',
+): Promise<InspectedFileInfo> {
+  const maxBytes =
+    mode === 'encrypt'
+      ? MAX_DOCUMENT_SIZE_BYTES
+      : MAX_KDOC_CONTAINER_SIZE_BYTES;
+
+  let ext: string;
+  let mimeType: string;
+  if (mode === 'encrypt') {
+    const meta = validateDocumentExtension(filePath);
+    ext = meta.ext;
+    mimeType = meta.mimeType;
+  } else {
+    ext = validateKdocExtension(filePath);
+    mimeType = KDOC_MIME_TYPE;
+  }
+
+  const resolvedPath = path.resolve(filePath);
+  let stats: Awaited<ReturnType<typeof fs.stat>>;
+  try {
+    stats = await fs.stat(resolvedPath);
+  } catch {
+    throw new KilitDocError(
+      'FILE_IO_ERROR',
+      'Seçilen dosya okunamadı veya bulunamadı.',
+    );
+  }
+
+  if (!stats.isFile()) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'Seçilen yol düzenli bir dosya değil.',
+    );
+  }
+
+  validateFileSize(stats.size, maxBytes);
+
+  return {
+    filePath: resolvedPath,
+    name: path.basename(resolvedPath),
+    ext,
+    mimeType,
+    size: stats.size,
+  };
+}

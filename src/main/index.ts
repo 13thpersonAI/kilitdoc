@@ -2,20 +2,34 @@ import path from 'node:path';
 import {
   app,
   BrowserWindow,
+  clipboard,
+  dialog,
   ipcMain,
   session,
-  type IpcMainInvokeEvent,
 } from 'electron';
-import { IPC_CHANNELS, type AppRuntimeInfo } from '../shared/ipc-types.js';
+import { ViewOnceKeyManager } from '../core/index.js';
+import {
+  ClipboardGuard,
+  createElectronClipboardAdapter,
+} from './clipboardGuard.js';
+import { registerIpcHandlers } from './ipc.js';
 import {
   buildContentSecurityPolicy,
   isAllowedNavigationUrl,
   isAllowedRequestUrl,
-  isTrustedSenderUrl,
   resolveLoopbackDevOrigin,
 } from './security.js';
 
 let mainWindow: BrowserWindow | null = null;
+const viewOnceManager = new ViewOnceKeyManager();
+const clipboardGuard = new ClipboardGuard(
+  createElectronClipboardAdapter(clipboard),
+);
+
+function cleanupSensitiveMemoryAndClipboard(): void {
+  viewOnceManager.destroyAll();
+  void clipboardGuard.clearNow();
+}
 
 function getDevOrigin(): string | null {
   return resolveLoopbackDevOrigin(
@@ -28,9 +42,11 @@ function setupNetworkIsolationAndCsp(devOrigin: string | null): void {
   const defaultSession = session.defaultSession;
   const cspHeaderValue = buildContentSecurityPolicy(devOrigin);
 
-  defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
-    callback(false);
-  });
+  defaultSession.setPermissionRequestHandler(
+    (_webContents, _permission, callback) => {
+      callback(false);
+    },
+  );
 
   defaultSession.setPermissionCheckHandler(() => false);
 
@@ -56,30 +72,6 @@ function setupNetworkIsolationAndCsp(devOrigin: string | null): void {
     filteredHeaders['Content-Security-Policy'] = [cspHeaderValue];
     callback({ responseHeaders: filteredHeaders });
   });
-}
-
-function registerIpcHandlers(devOrigin: string | null): void {
-  ipcMain.removeHandler(IPC_CHANNELS.APP_GET_INFO);
-
-  ipcMain.handle(
-    IPC_CHANNELS.APP_GET_INFO,
-    (event: IpcMainInvokeEvent): AppRuntimeInfo => {
-      const senderUrl = event.senderFrame?.url ?? '';
-      if (!isTrustedSenderUrl(senderUrl, devOrigin)) {
-        throw new Error('Yetkisiz IPC cagrisi reddedildi.');
-      }
-
-      return {
-        appName: 'KilitDoc',
-        version: app.getVersion(),
-        offlineOnly: true,
-        electronVersion: process.versions.electron ?? 'unknown',
-        nodeVersion: process.versions.node,
-        platform: process.platform,
-        isDev: devOrigin !== null,
-      };
-    },
-  );
 }
 
 function createMainWindow(devOrigin: string | null): BrowserWindow {
@@ -120,6 +112,7 @@ function createMainWindow(devOrigin: string | null): BrowserWindow {
   });
 
   window.on('closed', () => {
+    cleanupSensitiveMemoryAndClipboard();
     if (mainWindow === window) {
       mainWindow = null;
     }
@@ -142,6 +135,10 @@ app.on('web-contents-created', (_event, contents) => {
   });
 });
 
+app.on('before-quit', () => {
+  cleanupSensitiveMemoryAndClipboard();
+});
+
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!hasSingleInstanceLock) {
@@ -160,7 +157,15 @@ if (!hasSingleInstanceLock) {
   void app.whenReady().then(() => {
     const devOrigin = getDevOrigin();
     setupNetworkIsolationAndCsp(devOrigin);
-    registerIpcHandlers(devOrigin);
+    registerIpcHandlers({
+      ipcMain,
+      dialog,
+      app,
+      devOrigin,
+      viewOnceManager,
+      clipboardGuard,
+      getMainWindow: () => mainWindow,
+    });
     mainWindow = createMainWindow(devOrigin);
 
     app.on('activate', () => {
@@ -171,6 +176,7 @@ if (!hasSingleInstanceLock) {
   });
 
   app.on('window-all-closed', () => {
+    cleanupSensitiveMemoryAndClipboard();
     if (process.platform !== 'darwin') {
       app.quit();
     }

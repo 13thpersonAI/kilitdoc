@@ -80,3 +80,42 @@ export {
   type SealKdocOptions,
   type SealedKdocResult,
 } from './container.js';
+
+export {
+  VIEW_ONCE_DEFAULT_TTL_MS,
+  ViewOnceKeyManager,
+  type ViewOnceKeyManagerOptions,
+  type ViewOnceSessionState,
+} from './viewOnce.js';
+
+export {
+  BLOCKED_EXECUTABLE_EXTENSIONS,
+  DOCUMENT_MIME_TYPES,
+  KDOC_EXTENSION,
+  KDOC_MIME_TYPE,
+  MAX_DOCUMENT_SIZE_BYTES,
+  MAX_KDOC_CONTAINER_SIZE_BYTES,
+  SUPPORTED_DOCUMENT_EXTENSIONS,
+  buildDefaultKdocFileName,
+  generateAnonymousKdocFileName,
+  getMimeTypeForExtension,
+  inspectSelectableFile,
+  isExecutableExtension,
+  isKdocExtension,
+  isSupportedDocumentExtension,
+  readValidatedDocumentFile,
+  readValidatedKdocFile,
+  resolveSafeOutputPath,
+  sanitizeOutputFileName,
+  validateDocumentContent,
+  validateDocumentExtension,
+  validateFileSize,
+  validateKdocExtension,
+  validateKdocMagicBytes,
+  writeFileAtomic,
+  type InspectedFileInfo,
+  type SupportedDocumentExtension,
+  type ValidatedDocumentFile,
+  type ValidatedDocumentMeta,
+  type ValidatedKdocFile,
+} from './fileHandler.js';
