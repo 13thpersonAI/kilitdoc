@@ -42,28 +42,28 @@ Bu fazda bağlam şişmesini önlemek için yapay zekâ **yalnızca** şu 4 dosy
 ## 4. Adım Adım TODO Görev Listesi
 
 ### 4.1. Proje Yapılandırması ve Sürüm Kilitleme
-- [ ] `package.json` oluştur: tam sabit sürümler (caret `^` / tilde `~` olmadan) ve `engines: { "node": "24.17.0", "npm": "11.13.0" }` ekle.
-- [ ] PowerShell uyumlu `scripts` tanımla: `dev`, `build`, `build:main`, `build:ui`, `typecheck`, `lint`, `test` (POSIX `&&` veya `rm -rf` kullanma; Node/cross-platform script kullan).
-- [ ] `tsconfig.json` (temel + renderer) ve `tsconfig.main.json` (Electron ana/preload süreci, `moduleResolution: "NodeNext"`) oluştur; `strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes: true` aç.
-- [ ] `vite.config.ts` yapılandır: `@vitejs/plugin-react` (uyumlu sürüm) ve `@tailwindcss/vite` (`4.3.5`), `base: "./"`, çıkış dizini `dist/ui`, yalnızca `127.0.0.1` loopback dev sunucusu.
-- [ ] `eslint.config.js` (ESLint `10.17.0` flat config) oluştur: TypeScript ve React kuralları, `no-eval`, `no-implied-eval` güvenlik kurallarını zorunlu kıl.
-- [ ] `vitest.config.ts` yapılandır (`tests/**/*.test.ts`, Node ortamı) ve 1 adet duman testi (`tests/smoke.test.ts`) ekle.
+- [x] `package.json` oluştur: tam sabit sürümler (caret `^` / tilde `~` olmadan) ve `engines: { "node": "24.17.0", "npm": "11.13.0" }` ekle.
+- [x] PowerShell uyumlu `scripts` tanımla: `dev`, `build`, `build:main`, `build:ui`, `typecheck`, `lint`, `test` (POSIX `&&` veya `rm -rf` kullanma; Node/cross-platform script kullan).
+- [x] `tsconfig.json` (temel + renderer) ve `tsconfig.main.json` (Electron ana/preload süreci, `moduleResolution: "NodeNext"`) oluştur; `strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes: true` aç.
+- [x] `vite.config.ts` yapılandır: `@vitejs/plugin-react` (uyumlu sürüm) ve `@tailwindcss/vite` (`4.3.5`), `base: "./"`, çıkış dizini `dist/ui`, yalnızca `127.0.0.1` loopback dev sunucusu.
+- [x] `eslint.config.js` (ESLint `10.17.0` flat config) oluştur: TypeScript ve React kuralları, `no-eval`, `no-implied-eval` güvenlik kurallarını zorunlu kıl.
+- [x] `vitest.config.ts` yapılandır (`tests/**/*.test.ts`, Node ortamı) ve 1 adet duman testi (`tests/smoke.test.ts`) ekle.
 
 ### 4.2. Electron `45.7.0` Güvenlik Kabuğu (`src/main`)
-- [ ] `src/main/index.ts` oluştur: tek örnek kilidi (`app.requestSingleInstanceLock()`), `BrowserWindow` kurulumu (`minWidth: 960`, `minHeight: 680`, `show: false` + `ready-to-show` ile titreşimsiz açılış).
-- [ ] `webPreferences` sertleştirmesini uygula: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `allowRunningInsecureContent: false`, `webviewTag: false`.
-- [ ] Ağ yalıtımı (Offline Guard) ekle: `session.defaultSession.webRequest.onBeforeRequest` ile üretimde tüm harici HTTP/HTTPS/WS isteklerini reddet (`{ cancel: true }`), geliştirmede yalnızca `http://127.0.0.1:<vite-port>` izin ver.
-- [ ] Navigasyon ve pencere kilidi ekle: `webContents.setWindowOpenHandler(() => ({ action: 'deny' }))`, `will-navigate` engeli ve `setPermissionRequestHandler` ile tüm tarayıcı izinlerini (kamera, mikrofon, konum vb.) reddet.
-- [ ] Katı CSP yanıt başlığı (`onHeadersReceived`) enjekte et: üretimde `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';`.
-- [ ] `src/main/preload.ts` ve `src/shared/ipc-types.ts` oluştur: `contextBridge.exposeInMainWorld('kilitdoc', ...)` ile yalnızca sürüm/ortam bilgisini döndüren minimal başlangıç köprüsünü ve `Window` tip beyanını (`src/ui/env.d.ts`) ekle.
+- [x] `src/main/index.ts` oluştur: tek örnek kilidi (`app.requestSingleInstanceLock()`), `BrowserWindow` kurulumu (`minWidth: 960`, `minHeight: 680`, `show: false` + `ready-to-show` ile titreşimsiz açılış).
+- [x] `webPreferences` sertleştirmesini uygula: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `allowRunningInsecureContent: false`, `webviewTag: false`.
+- [x] Ağ yalıtımı (Offline Guard) ekle: `session.defaultSession.webRequest.onBeforeRequest` ile üretimde tüm harici HTTP/HTTPS/WS isteklerini reddet (`{ cancel: true }`), geliştirmede yalnızca `http://127.0.0.1:<vite-port>` izin ver.
+- [x] Navigasyon ve pencere kilidi ekle: `webContents.setWindowOpenHandler(() => ({ action: 'deny' }))`, `will-navigate` engeli ve `setPermissionRequestHandler` ile tüm tarayıcı izinlerini (kamera, mikrofon, konum vb.) reddet.
+- [x] Katı CSP yanıt başlığı (`onHeadersReceived`) enjekte et: üretimde `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';`.
+- [x] `src/main/preload.ts` ve `src/shared/ipc-types.ts` oluştur: `contextBridge.exposeInMainWorld('kilitdoc', ...)` ile yalnızca sürüm/ortam bilgisini döndüren minimal başlangıç köprüsünü ve `Window` tip beyanını (`src/ui/env.d.ts`) ekle.
 
 ### 4.3. React `19.3.1` + Tailwind CSS `4.3.5` Başlangıç Kabuğu (`src/ui`)
-- [ ] `src/ui/index.html` oluştur: `<html lang="tr">`, harici font/CDN bağlantısı olmadan yerel meta CSP etiketi ve `#root` bağlama noktası.
-- [ ] `src/ui/styles/theme.css` oluştur: `@import "tailwindcss";` ve `@theme` içinde KilitDoc tasarım tokenları (yüzeyler, derin lacivert/slate kasa paleti, vurgu zümrüt/amber/kırmızı durum renkleri, yerel sistem + monospace font yığını).
-- [ ] `src/ui/main.tsx` ve `src/ui/App.tsx` oluştur: React `19.3.1` `StrictMode`, üst durumda "Çevrimdışı / Sunucusuz" rozeti (`lucide-react` `ShieldCheck` ikonu), Şifrele / Şifre Çöz sekme kabuğu iskeleti ve hata sınırı (`ErrorBoundary`).
+- [x] `src/ui/index.html` oluştur: `<html lang="tr">`, harici font/CDN bağlantısı olmadan yerel meta CSP etiketi ve `#root` bağlama noktası.
+- [x] `src/ui/styles/theme.css` oluştur: `@import "tailwindcss";` ve `@theme` içinde KilitDoc tasarım tokenları (yüzeyler, derin lacivert/slate kasa paleti, vurgu zümrüt/amber/kırmızı durum renkleri, yerel sistem + monospace font yığını).
+- [x] `src/ui/main.tsx` ve `src/ui/App.tsx` oluştur: React `19.3.1` `StrictMode`, üst durumda "Çevrimdışı / Sunucusuz" rozeti (`lucide-react` `ShieldCheck` ikonu), Şifrele / Şifre Çöz sekme kabuğu iskeleti ve hata sınırı (`ErrorBoundary`).
 
 ### 4.4. Faz 1 Çıktı Dosya Haritası Kontrolü
-- [ ] Aşağıdaki dosya yapısının eksiksiz oluştuğunu ve `dist/` çıktısının `.gitignore` içinde dışlandığını doğrula:
+- [x] Aşağıdaki dosya yapısının eksiksiz oluştuğunu ve `dist/` çıktısının `.gitignore` içinde dışlandığını doğrula:
 
 | Dosya / Dizin | Sorumluluk |
 | :--- | :--- |
@@ -87,10 +87,10 @@ Bu fazda bağlam şişmesini önlemek için yapay zekâ **yalnızca** şu 4 dosy
 ## 6. Kabul Ölçütleri (DoD), Doğrulama ve Commit Şablonu
 
 ### Kabul Ölçütleri (Definition of Done)
-- [ ] Tüm bağımlılıklar kilitli sürümlerle `npm.cmd install` sonrası hatasız kuruldu ve `package.json` içinde `^`/`~` aralığı yok.
-- [ ] Electron penceresi açılıyor, React `19.3.1` + Tailwind CSS `4.3.5` kabuğu render oluyor ve `window.kilitdoc` köprüsü yalnızca izinli API'yi sunuyor.
-- [ ] DevTools Network panelinde ve ana süreç ağ kancasında dış internete **0 istek** doğrulandı; `window.open` ve harici navigasyon engelli.
-- [ ] `typecheck`, `lint`, `build` ve `test` komutlarının tamamı Windows PowerShell'de sıfır hata/uyarı ile geçiyor.
+- [x] Tüm bağımlılıklar kilitli sürümlerle `npm.cmd install` sonrası hatasız kuruldu ve `package.json` içinde `^`/`~` aralığı yok.
+- [x] Electron penceresi açılıyor, React `19.3.1` + Tailwind CSS `4.3.5` kabuğu render oluyor ve `window.kilitdoc` köprüsü yalnızca izinli API'yi sunuyor.
+- [x] DevTools Network panelinde ve ana süreç ağ kancasında dış internete **0 istek** doğrulandı; `window.open` ve harici navigasyon engelli.
+- [x] `typecheck`, `lint`, `build` ve `test` komutlarının tamamı Windows PowerShell'de sıfır hata/uyarı ile geçiyor.
 
 ### Yerel Doğrulama Komutları (Windows PowerShell)
 ```powershell
