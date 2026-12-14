@@ -1,0 +1,28 @@
+export type KilitDocErrorCode =
+  | 'INVALID_KEY_POLICY'
+  | 'INVALID_FORMAT'
+  | 'UNSUPPORTED_VERSION'
+  | 'UNSUPPORTED_ALGORITHM'
+  | 'INVALID_KDF_PARAMS'
+  | 'AUTH_FAILED'
+  | 'CORRUPTED_CONTAINER'
+  | 'INTEGRITY_MISMATCH';
+
+/**
+ * KilitDoc kriptografi çekirdeği için deterministik hata sınıfı.
+ * Güvenlik gereği hata mesajları asla anahtar, salt, nonce veya düz metin parçası içermez.
+ */
+export class KilitDocError extends Error {
+  public readonly code: KilitDocErrorCode;
+
+  public constructor(code: KilitDocErrorCode, message: string) {
+    super(message);
+    this.name = 'KilitDocError';
+    this.code = code;
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+export function isKilitDocError(error: unknown): error is KilitDocError {
+  return error instanceof KilitDocError;
+}

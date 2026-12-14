@@ -38,30 +38,30 @@ Bu fazda bağlam şişmesini önlemek için yapay zekâ **yalnızca** şu 4 dosy
 ## 4. Adım Adım TODO Görev Listesi
 
 ### 4.1. Bellek Temizleme ve Hata Tipleri (`src/core/memory.ts`, `src/core/errors.ts`)
-- [ ] `src/core/memory.ts` oluştur: `zeroize(...buffers)` (hem `Buffer` hem `Uint8Array` için `.fill(0)`), `withZeroized<T>(buf, fn)` (`try/finally` garantili temizleme) ve `stringToSensitiveBuffer(str)` yardımcılarını yaz.
-- [ ] `src/core/errors.ts` oluştur: `KilitDocError` taban sınıfı ve deterministik hata kodları (`INVALID_KEY_POLICY`, `INVALID_FORMAT`, `UNSUPPORTED_VERSION`, `UNSUPPORTED_ALGORITHM`, `AUTH_FAILED`, `CORRUPTED_CONTAINER`, `INTEGRITY_MISMATCH`). Hata mesajlarına **asla** anahtar, salt veya düz metin parçası koyma.
+- [x] `src/core/memory.ts` oluştur: `zeroize(...buffers)` (hem `Buffer` hem `Uint8Array` için `.fill(0)`), `withZeroized<T>(buf, fn)` (`try/finally` garantili temizleme) ve `stringToSensitiveBuffer(str)` yardımcılarını yaz.
+- [x] `src/core/errors.ts` oluştur: `KilitDocError` taban sınıfı ve deterministik hata kodları (`INVALID_KEY_POLICY`, `INVALID_FORMAT`, `UNSUPPORTED_VERSION`, `UNSUPPORTED_ALGORITHM`, `AUTH_FAILED`, `CORRUPTED_CONTAINER`, `INTEGRITY_MISMATCH`). Hata mesajlarına **asla** anahtar, salt veya düz metin parçası koyma.
 
 ### 4.2. CSPRNG Anahtar Üreteci ve Entropi Hesaplayıcı (`src/core/keygen.ts`)
-- [ ] `PROJE_MAKALESI.md` Bölüm 3.3.1'deki 4 alfabe profilini sabit olarak tanımla:
+- [x] `PROJE_MAKALESI.md` Bölüm 3.3.1'deki 4 alfabe profilini sabit olarak tanımla:
   - `readable-safe` *(varsayılan, `N=67`)*: `A-Z` (`I`, `O` hariç), `a-z` (`l` hariç), `2-9` (`0`, `1` hariç) + 10 güvenli sembol (`!@#$%&*-_?`).
   - `alphanumeric` (`N=62`): `A-Z`, `a-z`, `0-9`.
   - `extended-safe` (`N=72`): `A-Z`, `a-z`, `0-9` + 10 güvenli sembol.
   - `full-symbol` (`N=78`): `A-Z`, `a-z`, `0-9` + 16 sembol.
-- [ ] `generateAccessKey(options?)` uygula: `crypto.randomInt(0, alphabet.length)` kullanarak modulo sapmasız (rejection-sampling) üretim; uzunluk sınırı kesinlikle `16 ≤ length ≤ 32` (varsayılan `20`). `Math.random()` kesinlikle yasak.
-- [ ] `calculateEntropyBits(length, profile)` fonksiyonunu $H = L \times \log_2(N)$ formülüyle yaz ve profil metadatasını döndür.
+- [x] `generateAccessKey(options?)` uygula: `crypto.randomInt(0, alphabet.length)` kullanarak modulo sapmasız (rejection-sampling) üretim; uzunluk sınırı kesinlikle `16 ≤ length ≤ 32` (varsayılan `20`). `Math.random()` kesinlikle yasak.
+- [x] `calculateEntropyBits(length, profile)` fonksiyonunu $H = L \times \log_2(N)$ formülüyle yaz ve profil metadatasını döndür.
 
 ### 4.3. Asenkron Argon2id KDF Modülü (`src/core/kdf.ts`)
-- [ ] Varsayılan RFC 9106 maliyet sabitlerini tanımla: `memoryKiB = 65536` (64 MiB), `iterations = 3`, `parallelism = 1`, `dkLen = 32` (256-bit), `saltBytes = 16` (128-bit).
-- [ ] `deriveKeyArgon2id(passwordBuf, salt, params)` fonksiyonunu Node.js `v24.17.0` yerleşik **asenkron** `crypto.argon2('argon2id', ...)` API'sini `Promise<Buffer>` olarak sarmalayarak uygula (Event Loop / UI bloklamadan çalışır).
-- [ ] Parametre güvenlik sınır doğrulaması ekle (ör. çözme sırasında kötü niyetli `.kdoc` başlığıyla aşırı `memory` DoS saldırısını engellemek için üst limit: `maxMemoryKiB = 524288`, `maxIterations = 16`, `maxParallelism = 16`).
+- [x] Varsayılan RFC 9106 maliyet sabitlerini tanımla: `memoryKiB = 65536` (64 MiB), `iterations = 3`, `parallelism = 1`, `dkLen = 32` (256-bit), `saltBytes = 16` (128-bit).
+- [x] `deriveKeyArgon2id(passwordBuf, salt, params)` fonksiyonunu Node.js `v24.17.0` yerleşik **asenkron** `crypto.argon2('argon2id', ...)` API'sini `Promise<Buffer>` olarak sarmalayarak uygula (Event Loop / UI bloklamadan çalışır).
+- [x] Parametre güvenlik sınır doğrulaması ekle (ör. çözme sırasında kötü niyetli `.kdoc` başlığıyla aşırı `memory` DoS saldırısını engellemek için üst limit: `maxMemoryKiB = 524288`, `maxIterations = 16`, `maxParallelism = 16`).
 
 ### 4.4. AES-256-GCM AEAD Motoru (`src/core/cipher.ts`)
-- [ ] `encryptAes256Gcm(key, plaintext, aad)` uygula: 12 bayt (96-bit) `crypto.randomBytes(12)` Nonce, `aes-256-gcm` (`authTagLength: 16`), `setAAD(aad)` bağlaması, çıktı `{ nonce, ciphertext, authTag }`.
-- [ ] `decryptAes256Gcm(key, nonce, ciphertext, authTag, aad)` uygula: `setAuthTag(authTag)` ve `setAAD(aad)` sonrası doğrulama başarısız olursa `AUTH_FAILED` fırlat, kısmi düz metin tamponunu `zeroize` et ve hiçbir veri döndürme.
-- [ ] SHA-256 bütünlük doğrulaması için `crypto.timingSafeEqual` kullanan sabit zamanlı karşılaştırma yardımcısı ekle.
+- [x] `encryptAes256Gcm(key, plaintext, aad)` uygula: 12 bayt (96-bit) `crypto.randomBytes(12)` Nonce, `aes-256-gcm` (`authTagLength: 16`), `setAAD(aad)` bağlaması, çıktı `{ nonce, ciphertext, authTag }`.
+- [x] `decryptAes256Gcm(key, nonce, ciphertext, authTag, aad)` uygula: `setAuthTag(authTag)` ve `setAAD(aad)` sonrası doğrulama başarısız olursa `AUTH_FAILED` fırlat, kısmi düz metin tamponunu `zeroize` et ve hiçbir veri döndürme.
+- [x] SHA-256 bütünlük doğrulaması için `crypto.timingSafeEqual` kullanan sabit zamanlı karşılaştırma yardımcısı ekle.
 
 ### 4.5. `.kdoc` Big-Endian İkili Kapsayıcı (`src/core/container.ts`)
-- [ ] `PROJE_MAKALESI.md` Bölüm 3.4 bayt haritasıyla %100 birebir uyumlu **54 baytlık sabit AAD başlık** kodlayıcı/çözücü yaz (tüm çok baytlı tamsayılar Big-Endian):
+- [x] `PROJE_MAKALESI.md` Bölüm 3.4 bayt haritasıyla %100 birebir uyumlu **54 baytlık sabit AAD başlık** kodlayıcı/çözücü yaz (tüm çok baytlı tamsayılar Big-Endian):
 
 | Ofset (Bayt) | Boyut | Alan | Kodlama / Varsayılan | Koruma |
 | :---: | :---: | :--- | :--- | :---: |
@@ -76,15 +76,15 @@ Bu fazda bağlam şişmesini önlemek için yapay zekâ **yalnızca** şu 4 dosy
 | `54..(54+N-1)` | `N` B | `Encrypted Payload` | `[4B MetaLen + JSON Meta + Belge Baytları]` | Şifreli |
 | `(54+N)..(69+N)` | 16B | `GCM Auth Tag` | 128-bit AEAD etiketi (AAD + Ciphertext) | Doğrulama |
 
-- [ ] İç düz metin yükünü paketle: `[4B UInt32BE JSON Metadata Uzunluğu] + [UTF-8 JSON: { originalName, extension, mimeType, size, sha256 }] + [Orijinal Belge Baytları]`.
-- [ ] Yüksek seviye `sealKdoc(plaintextBytes, metadata, keyBuf, options?)` ve `openKdoc(kdocBytes, keyBuf)` fonksiyonlarını yaz: son 16 bayt GCM Auth Tag, başlık (54B) AAD olarak bağlı; açma sonrası SHA-256 eşleşmesini `timingSafeEqual` ile doğrula; tüm ara anahtar tamponlarını `finally` bloğunda `zeroize` et.
-- [ ] `src/core/index.ts` barrel export dosyasını oluştur.
+- [x] İç düz metin yükünü paketle: `[4B UInt32BE JSON Metadata Uzunluğu] + [UTF-8 JSON: { originalName, extension, mimeType, size, sha256 }] + [Orijinal Belge Baytları]`.
+- [x] Yüksek seviye `sealKdoc(plaintextBytes, metadata, keyBuf, options?)` ve `openKdoc(kdocBytes, keyBuf)` fonksiyonlarını yaz: son 16 bayt GCM Auth Tag, başlık (54B) AAD olarak bağlı; açma sonrası SHA-256 eşleşmesini `timingSafeEqual` ile doğrula; tüm ara anahtar tamponlarını `finally` bloğunda `zeroize` et.
+- [x] `src/core/index.ts` barrel export dosyasını oluştur.
 
 ### 4.6. Kriptografi Birim Testleri (`tests/core.test.ts`)
-- [ ] Keygen testleri: 4 alfabe profili, `0/O/1/l/I` dışlama doğrulaması, `<16` ve `>32` sınır reddi, 1000 örnekte benzersizlik ve entropi ≥121 bit (varsayılan 20 karakter) kontrolü.
-- [ ] `.kdoc` bayt haritası testleri: Magic `KDOC`, Big-Endian offset doğrulaması, 54B başlık + `N`B yük + 16B tag toplam boyut kontrolü, şifreli çıktıda orijinal dosya adının düz metin olarak geçmediği (metadata privacy) testi.
-- [ ] AEAD tahrifat & negatif testleri: yanlış anahtar (1 karakter fark), başlıkta 1 bit flip (AAD), şifreli yükte 1 bit flip, Auth Tag'de 1 bit flip, kesik (truncated) dosya, aşırı `m` parametresi DoS reddi — tamamında `AUTH_FAILED`/`CORRUPTED_CONTAINER` hatası ve sıfır düz metin sızıntısı.
-- [ ] Anlamsal güvenlik (IND-CPA) testi: aynı dosya iki kez şifrelendiğinde farklı Salt, Nonce ve tamamen farklı şifreli yük üretildiğini doğrula.
+- [x] Keygen testleri: 4 alfabe profili, `0/O/1/l/I` dışlama doğrulaması, `<16` ve `>32` sınır reddi, 1000 örnekte benzersizlik ve entropi ≥121 bit (varsayılan 20 karakter) kontrolü.
+- [x] `.kdoc` bayt haritası testleri: Magic `KDOC`, Big-Endian offset doğrulaması, 54B başlık + `N`B yük + 16B tag toplam boyut kontrolü, şifreli çıktıda orijinal dosya adının düz metin olarak geçmediği (metadata privacy) testi.
+- [x] AEAD tahrifat & negatif testleri: yanlış anahtar (1 karakter fark), başlıkta 1 bit flip (AAD), şifreli yükte 1 bit flip, Auth Tag'de 1 bit flip, kesik (truncated) dosya, aşırı `m` parametresi DoS reddi — tamamında `AUTH_FAILED`/`CORRUPTED_CONTAINER` hatası ve sıfır düz metin sızıntısı.
+- [x] Anlamsal güvenlik (IND-CPA) testi: aynı dosya iki kez şifrelendiğinde farklı Salt, Nonce ve tamamen farklı şifreli yük üretildiğini doğrula.
 
 ---
 
@@ -100,9 +100,9 @@ Bu fazda bağlam şişmesini önlemek için yapay zekâ **yalnızca** şu 4 dosy
 ## 6. Kabul Ölçütleri (DoD), Doğrulama ve Commit Şablonu
 
 ### Kabul Ölçütleri (Definition of Done)
-- [ ] `src/core` altında `memory.ts`, `errors.ts`, `keygen.ts`, `kdf.ts`, `cipher.ts`, `container.ts`, `index.ts` tamamlandı ve Electron/React importu içermiyor.
-- [ ] `.kdoc` formatı `PROJE_MAKALESI.md` Bölüm 3.4 tablosundaki 13 alanın tamamıyla bayt bazında birebir eşleşiyor.
-- [ ] `tests/core.test.ts` içindeki tüm pozitif, negatif, tahrifat ve DoS testleri Vitest `5.1.2` ile %100 geçiyor.
+- [x] `src/core` altında `memory.ts`, `errors.ts`, `keygen.ts`, `kdf.ts`, `cipher.ts`, `container.ts`, `index.ts` tamamlandı ve Electron/React importu içermiyor.
+- [x] `.kdoc` formatı `PROJE_MAKALESI.md` Bölüm 3.4 tablosundaki 13 alanın tamamıyla bayt bazında birebir eşleşiyor.
+- [x] `tests/core.test.ts` içindeki tüm pozitif, negatif, tahrifat ve DoS testleri Vitest `5.1.2` ile %100 geçiyor.
 
 ### Yerel Doğrulama Komutları (Windows PowerShell)
 ```powershell
