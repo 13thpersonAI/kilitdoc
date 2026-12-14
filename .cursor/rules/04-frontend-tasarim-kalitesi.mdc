@@ -1,0 +1,60 @@
+---
+description: "KilitDoc Front-End Tasarım Kalitesi Kuralları (İlke iv): Studio-kalite masaüstü estetiği, Tailwind CSS 4.3.5 tasarım token'ları, çevrimdışı sistem tipografisi, 4'lü anahtar blok gruplama, tam durum tasarımı ve mikro-etkileşimler."
+globs: "**/*"
+alwaysApply: true
+---
+
+# 04 — Front-End Tasarım Kalitesi Kuralları (İlke iv)
+
+KilitDoc arayüzü, sıradan bir öğrenci prototipi gibi değil; **1Password / Proton / Linear seviyesinde güven veren, sakin, rafine ve studio-kalite bir yerel güvenlik masaüstü uygulaması** gibi görünmeli ve hissettirmelidir.
+
+---
+
+## 1. Tasarım Sistemi ve Tailwind CSS `4.3.5` Token Mimarisi
+
+- **YAP:** Tüm renk, yüzey, kenarlık, yarıçap ve gölge değerlerini `src/ui/styles/theme.css` (veya `index.css`) içinde Tailwind CSS `4.3.5` `@theme` ve CSS değişkenleri (`--kd-*`) olarak tek merkezden tanımla.
+- **YAP (Koyu + Açık Tema Desteği):** Varsayılan olarak sistem tercihine (`prefers-color-scheme`) uyum sağlayan ve başlık çubuğundan tek tıkla değiştirilebilen **Koyu (Obsidian Vault)** ve **Açık (Porcelain Paper)** temalarını eksiksiz destekle:
+  - **Koyu Tema Yüzey Hiyerarşisi:** Derin arduvaz/obsidyen arka plan (`#0B0F17`), yükseltilmiş kart yüzeyi (`#121826`), ikincil alan (`#1A2234`), ince kenarlık (`rgba(148, 163, 184, 0.16)`).
+  - **Açık Tema Yüzey Hiyerarşisi:** Yumuşak kırık beyaz arka plan (`#F6F8FB`), saf beyaz kart (`#FFFFFF`), ikincil alan (`#EEF2F7`), ince kenarlık (`#DCE3EE`).
+  - **Anlamsal Vurgu Renkleri:**
+    - Ana Güvenlik Vurgusu (*Primary Indigo/Cyan*): Güven ve kesinlik hissi veren soğuk mavi/çivit tonu.
+    - Doğrulama / Başarı (*Emerald*): Şifreleme/çözme başarısı ve kopyalama onayı.
+    - View-Once Dikkat (*Amber*): Tek seferlik anahtar uyarısı ve pano geri sayımı.
+    - Hata / Bütünlük Reddi (*Rose/Red*): Yanlış anahtar veya tahrifat reddi.
+- **YAP (WCAG AA+ Kontrast):** Tüm gövde metinlerinde en az **4.5:1**, büyük başlıklar ve etkileşimli kenarlıklarda en az **3:1** kontrast oranını hem açık hem koyu temada garanti et.
+- **YAPMA:** Bileşenlerin içine dağınık, gelişigüzel hex renkleri (`bg-[#333]`, `text-[#999]`) veya tutarsız boşluklar yazma; tasarım token'larını kullan.
+
+---
+
+## 2. Çevrimdışı Tipografi ve Anahtar Görselleştirme
+
+- **YAP (Sıfır Dış Font Bağımlılığı — Güvenlik İlkesi ile %100 Uyum):** Harici CDN veya Google Fonts kullanma. İşletim sisteminin en keskin yerel yazı tipi yığınlarını tanımla:
+  - **UI Sans:** `system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`
+  - **Kriptografik Monospace (Anahtar ve Parmak İzi):** `"Cascadia Mono", "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", ui-monospace, monospace`
+- **YAP (Tek Seferlik Anahtar 4'lü Blok Gruplama):** 20 karakterlik CSPRNG anahtarını kullanıcıya bitişik, okunması zor tek bir metin bloğu olarak değil; **4'erli görsel gruplar** halinde (`XXXX – XXXX – XXXX – XXXX – XXXX` veya ayrı stilize kutucuk/segmentler halinde) geniş harf aralığı (`tracking-wider`) ve `tabular-nums` ile sun. Kopyalama butonuna basıldığında ham/temiz 20 karakterlik anahtar (veya çözücünün birebir kabul ettiği standart biçim) panoya kopyalanmalıdır.
+- **YAP:** Boyut, süre ve geri sayım rakamlarında kaymayı (*layout jitter*) önlemek için `font-variant-numeric: tabular-nums` (`tabular-nums`) kullan.
+- **YAPMA:** Anahtarı orantılı (sans-serif) yazı tipiyle gösterme (`I`, `l`, `1` veya `0`, `O` karışıklığına yol açar).
+
+---
+
+## 3. Tam Arayüz Durum (State) Tasarımı
+
+Her ekran ve bileşen yalnızca "mutlu yol" (*happy path*) için değil, **6 temel durumun tamamı** için bilinçli tasarlanmalıdır:
+
+1. **Boş / Hazır (`idle`):** Ferah sürükle-bırak alanı, desteklenen 7 uzantı etiketi, net değer önerisi ve "Çevrimdışı · Yerel · Sıfır Bilgi" güven rozeti.
+2. **Sürükleme Üzerinde (`drag-over`):** Kesikli çerçeveden canlı vurgu çerçevesine geçiş, hafif yüzey aydınlanması, net "Bırakın" çağrısı.
+3. **İşlemde (`loading`):** Kilitli düğmeler, deterministik aşama metni (*"Argon2id anahtarı türetiliyor…"* → *"AES-256-GCM şifreleniyor…"*), akıcı ama göz yormayan göstergeler.
+4. **Başarı (`success`):** Net doğrulama rozeti, çıktı dosya adı/boyutu özeti, "Klasörde Göster" ve "Yeni İşlem" eylemleri.
+5. **Hata (`error`):** Sakin ama net hata kartı (`role="alert"`), anlaşılır Türkçe yönlendirme ve tek tıkla "Tekrar Dene" seçeneği.
+6. **Tek Seferlik Kasa (`view-once-modal`):** Odaklanmış yüksek kontrastlı anahtar kartı, 4'lü blok görünümü, tek tıkla kopyalama, canlı 30 sn pano geri sayım çubuğu, onay kutusu kilidi ve güvenli kapatma eylemi.
+
+---
+
+## 4. Görsel Hiyerarşi, Ferahlık ve Mikro-Etkileşimler
+
+- **YAP (Ferah Masaüstü Düzeni):** Pencere içeriğini dengeli bir maksimum genişlikte (`max-w-2xl` / `max-w-3xl`) ortala, kart içinde cömert iç boşluk (`p-6` / `p-8`) bırak ve her ekranda **yalnızca 1 birincil eylem düğmesi** (*primary CTA*) öne çıkar.
+- **YAP (İkon Tutarlılığı):** Tüm simgeleri `lucide-react` `1.91.0` paketinden tutarlı çizgi kalınlığı (`strokeWidth={1.75}`) ve ölçeklerle (`16px`, `20px`, `24px`) kullan.
+- **YAP (Amaçlı Mikro-Etkileşimler):** 150–220 ms süreli yumuşak geçişler (`transition-colors`, `transition-transform`, `transition-opacity`), buton basma hissi, kopyalama ikonu dönüşümü (`Copy` → `Check`) ve pano geri sayım ilerleme çubuğu ekle.
+- **YAP (`prefers-reduced-motion` Saygısı):** Kullanıcının işletim sisteminde "Hareketi Azalt" açıksa (`@media (prefers-reduced-motion: reduce)` / Tailwind `motion-reduce:`), tüm geçiş ve animasyonları anında veya minimal opaklık değişimine indirge.
+- **YAPMA:** Gösterişli neon parlamalar, dikkat dağıtan sürekli dönen arka plan gradyanları, gereksiz yan menüler veya karmaşık ayar panelleriyle ekranı doldurma.
+- **YAPMA:** Pencere yeniden boyutlandırıldığında taşma (*overflow*), kesilen buton metni veya bozulan kart hizalaması bırakma (minimum desteklenen pencere boyutu `960×680` olarak doğrula).

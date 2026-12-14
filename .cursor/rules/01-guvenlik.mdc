@@ -1,0 +1,94 @@
+---
+description: "KilitDoc Güvenlik Anayasası (İlke i): %100 yerel/sunucusuz çalışma, CSPRNG anahtar üretimi, View-Once bellek hijyeni, Argon2id + AES-256-GCM kriptografi ve Electron 45.7.0 sertleştirme kuralları."
+globs: "**/*"
+alwaysApply: true
+---
+
+# 01 — Güvenlik Kuralları (İlke i — En Yüksek Öncelik)
+
+**KilitDoc** için güvenlik, bir özellik değil sistemin varoluş sebebidir. Aşağıdaki kurallardan herhangi birinin ihlali **kritik hata (P0)** kabul edilir ve kod kabul edilmez.
+
+---
+
+## 1. %100 Yerel ve Sunucusuz (Offline-First / Zero-Knowledge) Yasası
+
+- **YAP:** Uygulamanın internet bağlantısı tamamen kesikken (uçak modu / hava boşluklu sistem) tüm işlevleriyle %100 çalışmasını sağla.
+- **YAP:** Tüm fontları (sistem yazı tipleri), ikonları (`lucide-react` `1.91.0` yerel paket), stilleri (Tailwind CSS `4.3.5` derlenmiş yerel CSS) ve `.kdoc.html` çözücü kodunu (`@noble/hashes` `2.5.0` inline bundle) tamamen yerel olarak paketle.
+- **YAPMA:** Kod tabanının hiçbir yerinde `fetch()`, `XMLHttpRequest`, `axios`, `WebSocket`, `EventSource`, `navigator.sendBeacon()`, `http://` veya `https://` ağ isteği yazma.
+- **YAPMA:** Telemetri, analitik, hata raporlama (Sentry vb.), otomatik güncelleme ping'i, CDN bağlantısı veya Google Fonts çağrısı ekleme.
+- **YAPMA:** Electron `session.defaultSession.webRequest` katmanında yerel dosya/uygulama protokolü dışındaki herhangi bir dış ağ bağlantısına izin verme; tüm dış istekleri varsayılan olarak reddet (*deny-by-default*).
+
+---
+
+## 2. CSPRNG Anahtar Üretimi Kuralları
+
+- **YAP:** Anahtar üretiminde yalnızca işletim sisteminin kriptografik rastgele sayı üretecini (**CSPRNG**) kullan:
+  - Electron / `src/core/` (Node.js `v24.17.0`): `node:crypto` içinden `randomInt()` veya `randomBytes()` (reddetme örneklemesi / *rejection sampling* ile modulo sapması olmadan).
+  - Taşınabilir / tarayıcı ortamı: `crypto.getRandomValues()` (modulo sapmasız *rejection sampling*).
+- **YAP:** Anahtar uzunluğunu **minimum 16 karakter**, **varsayılan 20 karakter** olarak zorunlu kıl; üretilen varsayılan 20 karakterlik anahtar en az **≥ 100 bit Shannon/min-entropi** sağlamalıdır.
+- **YAP:** Kullanıcı dostu okunabilirlik için belirsiz karakterleri (`0/O`, `1/l/I`) hariç tutan geniş, dengeli bir karakter havuzu (büyük harf, küçük harf, rakam, güvenli semboller) kullan ve her karakter sınıfından dengeli entropiyi koru (sabit pozisyon kuralı koymadan, saf uniform dağılım veya kriptografik karıştırma ile).
+- **YAPMA:** `Math.random()`, `Date.now()`, `performance.now()`, `uuid` (v1/v4 şifre amaçlı) veya tahmin edilebilir tohum (*seed*) KESİNLİKLE KULLANMA.
+- **YAPMA:** 16 karakterden kısa anahtar üretimine veya zayıf kullanıcı parolası ile anahtar üretimini atlamaya izin verme.
+
+---
+
+## 3. Tek Seferlik Anahtar (View-Once) ve Sıfır Kalıcı İz Yasası
+
+- **YAP:** Şifreleme sonrası üretilen anahtarı kullanıcıya **yalnızca bir kez** (*View-Once* kasa bileşeninde) göster; pencere/modal onaylanıp kapatıldığında anahtar state'ini temizle ve geri döndürülemez biçimde yok et.
+- **YAP:** Hassas anahtar, türetilmiş KDF anahtarı (32 byte), düz metin (*plaintext*) dosya tamponları ve ara kriptografik tamponları işlem biter bitmez `try { ... } finally { buffer.fill(0); }` bloklarında **sıfırla (*zeroization*)**.
+- **YAP:** Kopyalama işlemi sonrası panoyu (*clipboard*) otomatik olarak **30 saniye** içinde temizleyen bir mekanizma sun (yalnızca panodaki mevcut içerik hâlâ kopyalanan anahtarla eşleşiyorsa temizle — kullanıcının sonradan kopyaladığı başka veriyi bozma).
+- **YAPMA:** Anahtarı, türetilmiş anahtarı, salt'ı veya düz belge içeriğini **ASLA**:
+  - Diske (`.json`, `.txt`, `.db`, `.sqlite`, geçici dosya),
+  - `localStorage`, `sessionStorage`, `IndexedDB` veya çerezlere,
+  - `console.log`, `console.error`, Electron log dosyalarına,
+  - Hata mesajlarına, crash dump'lara veya pencere başlıklarına yazma.
+- **YAPMA:** "Son anahtarlar", "Anahtarı hatırla", "Şifre kurtarma" veya arka kapı (*backdoor*) özelliği ekleme.
+
+---
+
+## 4. Kriptografik Mimari ve Bütünlük Kuralları
+
+### Zorunlu Parametreler (Sabit ve Denetlenebilir)
+- **Anahtar Türetme (KDF):** **Argon2id** (`Node.js v24.17.0` yerleşik `node:crypto` `argon2`; `.kdoc.html` tarafında `@noble/hashes` `2.5.0` `argon2id`):
+  - Bellek maliyeti: `m = 65536 KiB` (64 MiB)
+  - Zaman/iterasyon maliyeti: `t = 3`
+  - Paralellik: `p = 1`
+  - Çıktı anahtar uzunluğu: `dkLen = 32` byte (256 bit)
+  - Salt: Her şifreleme işlemi için CSPRNG ile yeni üretilen **16 byte (128 bit)** rastgele tuz.
+- **Kimlik Doğrulamalı Şifreleme (AEAD):** **AES-256-GCM**:
+  - Nonce / IV: Her şifreleme işlemi için CSPRNG ile yeni üretilen **12 byte (96 bit)** benzersiz değer. Aynı anahtar ile nonce ASLA tekrarlanmaz.
+  - Authentication Tag: **16 byte (128 bit)** tam uzunluk (kırpılmış tag yasak).
+  - **AAD (Additional Authenticated Data):** `.kdoc` ikili kapsayıcı başlığının tamamı (magic bytes `KDOC`, format sürümü, flags, algoritma kimlikleri [KDF/Cipher ID], KDF parametreleri, salt, nonce ve şifreli yük uzunluğu — toplam sabit **54 bayt** başlık) AES-256-GCM'ye **AAD olarak bağlanmalıdır**. Böylece başlık üzerindeki 1 bitlik değişiklik dahi (sürüm düşürme / parametre manipülasyonu) GCM doğrulaması tarafından anında reddedilir.
+- **Üst Veri Gizliliği:** Orijinal dosya adı ve MIME/uzantı bilgisi düz metin başlıkta değil, **şifrelenmiş yük (ciphertext) içinde** saklanmalıdır; böylece dışarıdan bakan bir saldırgan belgenin adını veya türünü göremez.
+
+### Bütünlük ve Atomik Yazma Kuralları
+- **YAP:** Çözme işleminde **önce** GCM authentication tag'i tam olarak doğrula; doğrulama başarısız olursa (yanlış anahtar veya 1-bit tahrifat) **kesin ret** döndür ve diske **tek bir bayt dahi yarım/bozuk dosya yazma**.
+- **YAP:** Şifreli çıktı (`.kdoc` / `.kdoc.html`) veya çözülmüş çıktı yazarken atomik yazma stratejisi izle; hata anında geçici/yarım artıkları temizle.
+- **YAP:** Sabit zamanlı karşılaştırma gereken yerlerde `crypto.timingSafeEqual()` kullan.
+- **YAPMA:** CBC, ECB, CTR (MAC'siz), RC4, DES, SHA-1, MD5 veya PBKDF2-SHA1 gibi zayıf/eski ilkelleri kullanma.
+- **YAPMA:** Yanlış anahtar ile bozuk paket arasındaki kriptografik doğrulama ayrıntılarını saldırgana oracle oluşturacak biçimde sızdırma (kullanıcıya güvenli, genel ve anlaşılır Türkçe hata ver).
+
+---
+
+## 5. Electron `45.7.0` Sertleştirme ve Dosya Sistemi Güvenliği
+
+- **YAP (`BrowserWindow`):** Her pencerede şu `webPreferences` ayarlarını zorunlu tut:
+  ```ts
+  webPreferences: {
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    webSecurity: true,
+    allowRunningInsecureContent: false,
+    webviewTag: false,
+    preload: path.join(__dirname, 'preload.js'),
+  }
+  ```
+- **YAP (Dar IPC Yüzeyi):** `preload.ts` içinde yalnızca açıkça tanımlı, tipli ve sınırlı fonksiyonları `contextBridge.exposeInMainWorld('kilitdoc', ...)` ile paylaş. Ham `ipcRenderer.invoke` veya `ipcRenderer.on` fonksiyonlarını renderer'a ASLA açma.
+- **YAP (IPC Doğrulama):** Main süreçteki her `ipcMain.handle` işleyicisinde gönderici frame'ini (`event.senderFrame`), girdi tiplerini, dosya yolunu ve boyut limitlerini yeniden doğrula (renderer'a asla körü körüne güvenme).
+- **YAP (Path Traversal Engeli):** Çözülen belgenin orijinal dosya adını (`originalFileName`) diske yazmadan önce mutlaka sanitize et: `path.basename()` uygula, `..`, `/`, `\`, null byte (`\0`), kontrol karakterleri ve Windows yasaklı adları (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`) temizle; hedef yolun kullanıcının seçtiği hedef dizin içinde kaldığını `path.resolve()` ile doğrula.
+- **YAP (Sıkı CSP):** `index.html` ve `.kdoc.html` içinde kanonik, sıkı Content-Security-Policy uygula:
+  - Masaüstü UI: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';`
+  - `.kdoc.html` tek dosya modu: `default-src 'none'; connect-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none';` (dış kaynak sıfır!).
+- **YAPMA:** `shell.openExternal()` ile doğrulanmamış URL açma, `window.open()` izni verme (`setWindowOpenHandler(() => ({ action: 'deny' }))`), `will-navigate` olayında uygulama dışı yönlendirmelere izin verme.
+- **YAPMA:** Desteklenmeyen çalıştırılabilir dosyaları (`.exe`, `.bat`, `.ps1`, `.sh`, `.msi`, `.dll`) şifreleme girişi olarak kabul etme; yalnızca izinli belge uzantıları beyaz listesini (`.pdf`, `.docx`, `.doc`, `.txt`, `.md`, `.rtf`, `.csv`) kabul et ve hem uzantı hem temel dosya başlığı (magic bytes / UTF-8 metin kontrolü) doğrulaması yap.
