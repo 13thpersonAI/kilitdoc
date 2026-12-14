@@ -1,0 +1,20 @@
+KilitDoc — Sentetik Örnek Metin Belgesi
+=======================================
+
+Belge Kimliği : KD-SENTETIK-2026-001
+Sınıflandırma : Genel Test Verisi (Kişisel Veri İçermez)
+Amaç          : Yerel ve sıfır-bilgi (zero-knowledge) belge şifreleme doğrulaması
+
+1. Özet
+Bu metin belgesi, KilitDoc uygulamasının UTF-8 Türkçe karakter kodlamasını
+(ç, ğ, ı, İ, ö, ş, ü, Ç, Ğ, Ö, Ş, Ü) ve satır sonu bütünlüğünü kayıpsız
+biçimde şifreleyip çözebildiğini kanıtlamak için üretilmiş tamamen sentetik
+bir test örneğidir.
+
+2. Doğrulama Kontrol Listesi
+- Argon2id (m=65536 KiB, t=3, p=1) anahtar türetme uyumluluğu
+- AES-256-GCM (96-bit Nonce, 128-bit Auth Tag, 54B AAD) bütünlük koruması
+- SHA-256 bayt-bayt eşleşme ve orijinal dosya adı geri kazanımı
+- Tek seferlik anahtar (View-Once) bellek sıfırlama disiplini
+
+Not: Bu dosyada hiçbir gerçek kişi, kurum, kimlik veya iletişim bilgisi yer almaz.
