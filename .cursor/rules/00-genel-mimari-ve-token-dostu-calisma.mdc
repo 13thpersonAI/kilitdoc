@@ -1,0 +1,93 @@
+---
+description: "KilitDoc genel yazılım mimarisi, kilitli teknoloji sürümleri, katman sınırları (src/core vs src/main vs src/shared vs src/ui) ve token dostu faz bazlı çalışma protokolü."
+globs: "**/*"
+alwaysApply: true
+---
+
+# 00 — Genel Mimari ve Token Dostu Çalışma Kuralları (KilitDoc)
+
+Bu dosya, **KilitDoc** projesinde çalışan tüm AI kodlama asistanları için bağlayıcı mimari anayasayı ve token verimliliği kurallarını tanımlar. Bu kurallar; `01-guvenlik.mdc`, `02-performans-ve-hiz.mdc`, `03-kullanici-deneyimi-ux.mdc` ve `04-frontend-tasarim-kalitesi.mdc` dosyalarıyla birlikte bir bütün olarak uygulanır.
+
+---
+
+## 1. Proje Kimliği ve Temel İlke
+
+- **Ürün:** KilitDoc — Sıfır-bilgi (*zero-knowledge*), sunucusuz (*serverless*), tamamen yerel (*offline-first*) belge şifreleme ve tek seferlik anahtar (*View-Once*) paylaşım masaüstü uygulaması.
+- **Akış:** A kişisi belgeyi (`.pdf`, `.docx`, `.doc`, `.txt`, `.md`, `.rtf`, `.csv`) yerel olarak şifreler → `.kdoc` ikili kapsayıcı veya opsiyonel çevrimdışı `.kdoc.html` dosyası üretilir → 16+ karakter (varsayılan 20 karakter) CSPRNG anahtarı **yalnızca 1 kez** gösterilir → B kişisi paketi ve anahtarı kullanarak orijinal belgeyi çevrimdışı çözer.
+- **Öncelik Sırası (Çakışma Halinde):**
+  1. **(i) Güvenlik** (`01-guvenlik.mdc`) — Asla taviz verilmez.
+  2. **(ii) Performans ve Hız** (`02-performans-ve-hiz.mdc`)
+  3. **(iii) Kullanıcı Deneyimi — UX** (`03-kullanici-deneyimi-ux.mdc`)
+  4. **(iv) Front-End Tasarım Kalitesi** (`04-frontend-tasarim-kalitesi.mdc`)
+
+---
+
+## 2. Kilitli Teknoloji Sürümleri (Tek Doğruluk Kaynağı)
+
+Yeni paket eklerken, yapılandırma yazarken veya API seçerken **yalnızca aşağıdaki doğrulanmış sürümleri** kullan:
+
+| Katman | Teknoloji / Paket | Kilitli Sürüm | Rol ve Zorunlu Yapılandırma |
+| :--- | :--- | :--- | :--- |
+| Çalışma Zamanı | **Node.js** / **npm** | `v24.17.0` / `11.13.0` | `node:crypto` yerleşik `argon2`, `aes-256-gcm`, `randomBytes`, `randomInt` |
+| Masaüstü Kabuğu | **Electron** | `45.7.0` | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true` |
+| Arayüz Çatısı | **React** + **React DOM** | `19.3.1` | Fonksiyonel bileşenler, temiz state yönetimi |
+| Dil | **TypeScript** | `7.0.2` | `strict: true`, `noUncheckedIndexedAccess: true`, `noImplicitAny: true` |
+| Derleyici | **Vite** | `8.4.3` | Hızlı HMR, ESM çıktı, tree-shaking |
+| Stil Motoru | **Tailwind CSS** + **`@tailwindcss/vite`** | `4.3.5` / `4.3.5` | CSS-first `@theme` tasarım token'ları |
+| İkon Kütüphanesi | **`lucide-react`** | `1.91.0` | Ağır ikon paketi veya dış SVG CDN kullanma |
+| Taşınabilir Kripto | **`@noble/hashes`** + Web Crypto API | `2.5.0` | Yalnızca çevrimdışı `.kdoc.html` tek dosya çözücü modu için |
+| Test Çatısı | **Vitest** | `5.1.2` | Birim, entegrasyon, kriptografik vektör ve güvenlik testleri |
+| Kod Kalitesi | **ESLint** | `10.17.0` | Sıfır uyarı politikası (`--max-warnings=0`) |
+
+### YAP / YAPMA — Bağımlılık Disiplini
+- **YAP:** Kriptografi için Electron ana sürecinde `node:crypto` (`Node.js v24.17.0` yerleşik Argon2id + AES-256-GCM + CSPRNG) ve `.kdoc.html` taşınabilir modunda `@noble/hashes` `2.5.0` + tarayıcı Web Crypto API kullan.
+- **YAPMA:** Onaylı tablo dışında ekstra kripto kütüphanesi (`crypto-js`, `bcrypt`, `argon2` native C++ derlemeli harici paket), ağır UI kiti (`MUI`, `Ant Design`, `Chakra`), durum yönetimi kütüphanesi (`Redux`, `MobX`) veya HTTP istemcisi (`axios`, `got`) ekleme.
+- **YAPMA:** Sürüm yükseltme veya sürüm düşürme yapma; `package.json` sürümlerini kilitli tablo ile %100 uyumlu tut.
+
+---
+
+## 3. Katman Sınırları ve Dizin Mimarisi
+
+```text
+src/
+├── core/        # Saf kriptografi çekirdeği: CSPRNG, Argon2id, AES-256-GCM, .kdoc, View-Once, fileHandler, htmlPackager
+├── main/        # Electron 45.7.0 index.ts, preload.ts, dar kilitdoc:* IPC işleyicileri, dosya diyalogları
+├── shared/      # Paylaşılan tip güvenli IPC sözleşmeleri (ipc-types.ts)
+└── ui/          # React 19.3.1 + Tailwind CSS 4.3.5 arayüz, theme.css ve offline-decryptor/ (.kdoc.html çözücü)
+tests/           # Vitest 5.1.2 birim, kriptografik bütünlük, hata/saldırı ve UI testleri
+roadmap/         # faz-1.md .. faz-6.md (her faz bağımsız çalışma paketi)
+```
+
+### Katman İzolasyon Kuralları (YAP / YAPMA)
+- **YAP (`src/core/`):** Saf TypeScript + `node:crypto` + `node:path` + `node:fs/promises` kullan. Electron, React, DOM veya pencere nesnesine **hiçbir bağımlılık** alma.
+- **YAP (`src/main/`):** `src/core/` fonksiyonlarını yalnızca doğrulanmış, tipli IPC kanalları (`kilitdoc:*`) üzerinden çağır; `preload.ts` içinde `contextBridge.exposeInMainWorld` ile dar bir API aç.
+- **YAP (`src/ui/`):** Yalnızca `window.kilitdoc` preload köprüsünü tüket; doğrudan dosya sistemi veya kriptografi işlemi yapma.
+- **YAPMA:** `src/ui/` içinden `node:fs`, `node:crypto`, `electron` veya `src/core/` içindeki Node-only modülleri doğrudan import etme.
+- **YAPMA:** Tek bir dosyada hem iş mantığını hem Electron IPC'yi hem React UI'yı karıştırma. Dosyaları 250–300 satırın altında, tek sorumluluklu modüller halinde tut.
+
+---
+
+## 4. Token Dostu Faz Çalıştırma Protokolü
+
+KilitDoc yol haritası (`roadmap/faz-1.md` .. `roadmap/faz-6.md`), AI bağlam penceresi şişmesini önlemek ve halüsinasyonu sıfıra indirmek için **6 izole faz** halinde tasarlanmıştır.
+
+1. **Tek Sohbet = Tek Faz:** Her yeni sohbet oturumunda yalnızca **1 faz** (`roadmap/faz-N.md`) çalıştır. Bir fazın kabul ölçütleri doğrulanmadan ve raporlanmadan sonraki faza geçme.
+2. **Minimum Bağlam Okuma:** Başlangıçta tüm depoyu okuma. Yalnızca şu 3 kaynağı oku:
+   - `AGENTS.md` (özet harita),
+   - Çalışılan faz dosyası (`roadmap/faz-N.md`),
+   - Fazın doğrudan değiştireceği kaynak/test dosyaları.
+3. **Kapsam Dışı Refaktör Yasağı:** İlgili fazda talep edilmeyen mevcut dokümanları veya önceki fazların çalışan dosyalarını gereksiz yere yeniden yazma.
+4. **Küçük ve Doğrulanabilir Adımlar:** Her iş paketinden sonra yalnızca ilgili doğrulama komutlarını çalıştır (Windows PowerShell):
+   - Tip denetimi: `npm.cmd run typecheck`
+   - Lint: `npm.cmd run lint`
+   - Test: `npm.cmd run test` (veya ilgili test dosyası `npm.cmd exec -- vitest run tests/<dosya>.test.ts`)
+5. **Kısa ve Kanıta Dayalı Faz Kapanışı:** Faz bitiminde yalnızca (a) oluşturulan/değiştirilen dosyalar, (b) çalıştırılan test/lint/build komut çıktıları ve (c) faz kabul ölçütü kontrol listesini özetle.
+
+---
+
+## 5. TypeScript 7.0.2 ve Kod Kalitesi Standartları
+
+- **YAP:** `tsconfig.json` içinde `"strict": true`, `"noUncheckedIndexedAccess": true`, `"exactOptionalPropertyTypes": true` etkin tut.
+- **YAP:** Hata yönetiminde ayrıştırılmış sonuç tipleri (*discriminated union* — ör. `{ ok: true; data: T } | { ok: false; code: KilitDocErrorCode; message: string }`) kullan; dahili yığın izlerini (*stack trace*) kullanıcıya sızdırma.
+- **YAPMA:** `any`, `@ts-ignore`, `@ts-expect-error` (testler dışında) veya `eslint-disable` ile tip/güvenlik uyarılarını susturma.
+- **YAPMA:** Kaynak kod dosya adlarında Türkçe karakter veya boşluk kullanma (`kebab-case` veya modül yapısına uygun `PascalCase.tsx` bileşen adları kullan).

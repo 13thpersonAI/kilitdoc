@@ -1,0 +1,57 @@
+---
+description: "KilitDoc Performans ve Hız Kuralları (İlke ii): Hedef süre bütçeleri, ana/render thread bloklamama (60 FPS), bellek verimliliği, Vite 8.4.3 tree-shaking ve React 19.3.1 re-render kontrolü."
+globs: "**/*"
+alwaysApply: true
+---
+
+# 02 — Performans ve Hız Kuralları (İlke ii)
+
+KilitDoc, yüksek kriptografik güvenlikten tek bir ödün vermeden **anında yanıt veren, akıcı (60 FPS), düşük bellek tüketimli** bir masaüstü uygulaması olarak tasarlanır.
+
+---
+
+## 1. Ölçülebilir Performans Bütçeleri (Zorunlu Hedefler)
+
+Tüm geliştirme ve test aşamalarında (Vitest `5.1.2` benchmark/performans testleri dahil) aşağıdaki hedef bütçeler korunmalıdır:
+
+| Metrik | Hedef Bütçe | Doğrulama Yöntemi |
+| :--- | :--- | :--- |
+| **Uygulama Soğuk Açılış (Ready-to-Show)** | **< 1.5 saniye** | Electron `ready-to-show` zaman damgası ölçümü |
+| **Argon2id Anahtar Türetme (`64 MiB, t=3, p=1`)** | **200 – 500 ms** | `performance.now()` (asenkron `node:crypto.argon2`) |
+| **25 MB Dosya AES-256-GCM Şifreleme** | **< 300 ms** | Donanım hızlandırmalı OpenSSL AES-NI (`node:crypto`) |
+| **25 MB Dosya AES-256-GCM Çözme + Doğrulama** | **< 300 ms** | Donanım hızlandırmalı OpenSSL AES-NI (`node:crypto`) |
+| **UI Kare Hızı (Şifreleme / Animasyon Sırasında)** | **60 FPS (< 16.6 ms/kare)** | Ana ve renderer iş parçacığı bloklanmaz |
+| **Renderer İlk JS Bundle (gzip)** | **< 120 KB** | `vite build` çıktı boyut raporu |
+
+---
+
+## 2. İş Parçacığı Bloklamama (Non-Blocking Crypto & 60 FPS UI)
+
+- **YAP (Node.js `v24.17.0` Asenkron Kripto):** `node:crypto` içindeki `argon2` fonksiyonunu **daima asenkron** (libuv thread pool üzerinde, Promise sarmalayıcılı) çağır. `argon2Sync` fonksiyonunu üretim kodunda KESİNLİKLE KULLANMA.
+- **YAP (Donanım Hızlandırma):** AES-256-GCM için saf JavaScript implementasyonları yerine Electron ana sürecinde donanım hızlandırmalı OpenSSL (`node:crypto` `createCipheriv('aes-256-gcm', ...)` / `createDecipheriv`) kullan; böylece AES-NI / ARMv8 Crypto donanım komutlarından tam yararlanılır.
+- **YAP (`.kdoc.html` Modunda UI Akıcılığı):** Tarayıcıda çalışan `.kdoc.html` çözücüsünde `@noble/hashes` `2.5.0` `argon2idAsync` kullan (veya Web Worker / chunked yield ile çalıştır) ki 64 MiB Argon2id hesabı sırasında tarayıcı sekmesi "Yanıt vermiyor" uyarısı vermesin ve yükleme göstergesi donmasın.
+- **YAP (Büyük Dosyalarda Worker/Async I/O):** Dosya okuma ve yazmada `node:fs/promises` asenkron API'lerini kullan; `readFileSync` / `writeFileSync` ile Electron ana olay döngüsünü (*event loop*) kilitleme.
+- **YAPMA:** Renderer (React) sürecinde ağır CPU işi, büyük Base64 dönüştürmesi veya senkron şifreleme çalıştırma.
+
+---
+
+## 3. Bellek Verimliliği ve Sıfır Gereksiz Tampon Kopyası
+
+- **YAP:** Büyük dosyalarda (ör. 25 MB – 100 MB) tampon kopyalamasını (*buffer duplication*) en aza indir. `Buffer.concat()` çağrısını döngü içinde değil, toplam uzunluğu önceden bilinen tek bir tahsisle (`Buffer.concat(chunks, totalLength)`) yap veya mümkün olduğunda akış (*streaming*) / `Uint8Array.subarray()` (kopyasız görünüm) kullan.
+- **YAP:** IPC üzerinden dosya içeriğini devasa JSON/Base64 string olarak geçirme! Renderer yalnızca dosya yolunu (Electron dosya seçici veya güvenli `webUtils.getPathForFile()`) ana sürece gönderir; dosya okuma, şifreleme ve diske yazma **doğrudan ana süreçte** yapılır. Böylece IPC serileştirme maliyeti ve çift bellek kullanımı sıfıra iner.
+- **YAP:** İşlem tamamlandığında (hem başarı hem hata yolunda `finally` bloğunda) büyük tamponları sıfırla (`buf.fill(0)`) ve referansları serbest bırak (`null` / kapsam sonu) ki GC belleği anında geri alabilsin.
+- **YAP:** Maksimum desteklenen dosya boyutunu açık bir sabitle yönet (ör. masaüstü `.kdoc` için 100 MB, `.kdoc.html` tarayıcı modu için 25 MB önerilen üst sınır) ve sınırı aşan dosyaları daha belleğe okumadan `fs.stat()` aşamasında reddet.
+- **YAPMA:** Dosya verisini React state'i içinde (`useState<Uint8Array>`) tutma.
+
+---
+
+## 4. Minimal Bağımlılık, Vite `8.4.3` ve React `19.3.1` Optimizasyonu
+
+- **YAP (Tree-Shaking):** `lucide-react` `1.91.0` ikonlarını yalnızca named import ile al (`import { ShieldCheck, Lock } from 'lucide-react'`); barrel/wildcard (`import * as Icons`) import yapma.
+- **YAP (Electron Hızlı Başlatma):** `BrowserWindow` oluştururken `show: false` başlat, `ready-to-show` olayında pencereyi göstererek beyaz ekran parlamasını (*white flash*) ve algılanan açılış gecikmesini önle.
+- **YAP (React `19.3.1` Re-render Disiplini):**
+  - Geri sayım sayacı (ör. 30 sn pano temizleme sayacı) gibi sık güncellenen state'leri kendi küçük yaprak bileşeninde izole et; tüm ana ekranı her saniye yeniden çizme.
+  - Sürükle-bırak (`onDragOver`) olaylarında state'i yalnızca `isDragging` değeri gerçekten değiştiğinde güncelle.
+  - Bileşenleri sade ve modüler tut; gereksiz `useEffect` zincirlerinden kaçın, türetilebilir değerleri render sırasında doğrudan hesapla.
+- **YAP (CSS Performansı):** Animasyonlarda yalnızca GPU kompozit özelliklerini (`transform`, `opacity`) kullan; `width`, `height`, `top`, `left`, `box-shadow` geçişleriyle layout thrashing yaratma.
+- **YAPMA:** Gereksiz polyfill, ağır tarih/yardımcı kütüphane (`moment`, `lodash`), Lottie veya büyük arka plan görselleri ekleme.

@@ -1,0 +1,76 @@
+---
+description: "KilitDoc Kullanıcı Deneyimi (UX) Kuralları (İlke iii): Maksimum 3 adımlı akış, View-Once güvenlik akışı, sürükle-bırak geri bildirimi, anlaşılır Türkçe hata mesajları ve klavye erişilebilirliği."
+globs: "**/*"
+alwaysApply: true
+---
+
+# 03 — Kullanıcı Deneyimi (UX) Kuralları (İlke iii)
+
+KilitDoc, kriptografi bilgisi olmayan son kullanıcıların (hukukçu, akademisyen, İK uzmanı, öğrenci, mühendis) hiçbir teknik terime boğulmadan belgelerini güvenle koruyabilmesi için **sıfır sürtünmeli, hataya dayanıklı ve erişilebilir** bir kullanıcı deneyimi sunar.
+
+---
+
+## 1. "En Fazla 3 Adımda Tamamlama" Altın Kuralı
+
+Uygulamanın ana akışı iki net sekme/mod üzerine kuruludur (**Belge Şifrele** ve **Belge Çöz**); her iki akış da en fazla **3 net adımda** tamamlanır:
+
+### A Kişisi — Belge Şifreleme Akışı (≤ 3 Adım)
+1. **Adım 1 (Belge Seç):** Belgeyi sürükle-bırak alanına bırak veya "Belge Seç" ile seç (`.pdf`, `.docx`, `.doc`, `.txt`, `.md`, `.rtf`, `.csv`). Çıktı formatı varsayılan olarak `.kdoc` seçilidir (opsiyonel tek tıkla "Çevrimdışı `.kdoc.html` Paketi" seçilebilir).
+2. **Adım 2 (Şifrele):** Tek bir belirgin ana eylem düğmesi ("Belgeyi Şifrele") ile işlemi başlat; net ilerleme durumu göster (ör. "Güvenli anahtar türetiliyor…", "AES-256-GCM ile şifreleniyor…").
+3. **Adım 3 (Tek Seferlik Anahtarı Al):** *View-Once* kasa ekranında 20 karakterlik anahtarı kopyala, kaydettiğini onayla ve kasayı güvenle kapat.
+
+### B Kişisi — Belge Çözme Akışı (≤ 3 Adım)
+1. **Adım 1 (Paket Seç):** `.kdoc` dosyasını sürükle-bırak veya dosya seçici ile seç.
+2. **Adım 2 (Anahtarı Gir):** A kişisinden gelen tek seferlik anahtarı yapıştır (boşluk/tire gibi görsel ayraçlar otomatik temizlenerek toleranslı işlenir; görünür/gizli göz simgesi sunulur).
+3. **Adım 3 (Orijinal Belgeyi Aç):** "Belgeyi Çöz ve Kaydet" ile doğrula, orijinal belgeyi güvenle kaydet ve "Klasörde Göster" kısayolunu sun.
+
+### YAP / YAPMA — Akış Sadeliği
+- **YAP:** Varsayılan ayarları (20 karakter CSPRNG anahtar, `.kdoc` formatı, Argon2id + AES-256-GCM) kullanıcıya sormadan en güvenli değerlerde hazır sun.
+- **YAPMA:** Kullanıcıyı şifreleme öncesinde karmaşık KDF parametreleri, salt uzunluğu, cipher seçimi veya çok sayfalı sihirbaz ekranlarıyla yorma.
+
+---
+
+## 2. View-Once (Tek Seferlik Anahtar) Güvenlik Akışı UX'i
+
+Tek seferlik anahtar ekranı, KilitDoc'un en kritik kullanıcı etkileşim noktasıdır. Kullanıcının anahtarı kaybetmeden **yanlışlıkla kapatmasını önlemek** zorunludur:
+
+- **YAP (Açık Uyarı):** Kasada kırmızı/amber vurgulu, sakin ama net Türkçe uyarı göster:
+  > *"Bu anahtar güvenlik gereği yalnızca bir kez gösterilir ve hiçbir yere kaydedilmez. Pencereyi kapattığınızda tekrar görüntülenemez."*
+- **YAP (Tek Tıkla Kopyalama + Anlık Geri Bildirim):** "Anahtarı Kopyala" düğmesine basıldığında görsel onay ("Kopyalandı ✓") ver ve **30 saniyelik pano temizleme geri sayımını** canlı olarak göster (*"Pano güvenliği için 28 sn sonra temizlenecek"* + anında *"Şimdi Temizle"* seçeneği).
+- **YAP (Kazara Kapatma Koruması):**
+  - *View-Once* modalı dışarıya tıklayarak (*backdrop click*) veya kazara `Esc` tuşuna basarak **kapanmamalıdır**.
+  - "Kasayı Kapat ve Anahtarı Yok Et" ana düğmesi, kullanıcı **"Anahtarı güvenli bir yere kopyaladım / not aldım; bir daha gösterilmeyeceğini anlıyorum."** onay kutusunu (`checkbox`) işaretlemeden aktif (`enabled`) olmamalıdır.
+  - Uygulama penceresi (`X` butonu) kapatılmaya çalışılırsa, aktif bir *View-Once* anahtarı ekrandayken son bir Türkçe onay diyaloğu göster.
+- **YAP (Ayrı Kanal Tavsiyesi):** Kasa altında tek satırlık yardımcı ipucu sun: *"İpucu: Şifreli belgeyi (ör. e-posta) ve anahtarı (ör. SMS/Signal) farklı kanallardan paylaşın."*
+- **YAPMA:** Anahtarı otomatik olarak küçük, silik veya kaybolan bir toast bildirimi içinde gösterme.
+
+---
+
+## 3. Sürükle-Bırak ve Dosya Doğrulama Geri Bildirimi
+
+- **YAP:** Hem sürükle-bırak (*drag-and-drop*) hem de klavye/fare ile erişilebilir dosya seçici düğmesini birlikte sun.
+- **YAP:** Desteklenen belge formatlarını (`.pdf`, `.docx`, `.doc`, `.txt`, `.md`, `.rtf`, `.csv`) düşürme alanında küçük, okunabilir etiketler (*badge*) halinde açıkça belirt.
+- **YAP:** Dosya alanın üzerine sürüklendiğinde (`drag-over`) anında net görsel tepki ver (çerçeve rengi, hafif dolgu, "Bırakın — şifrelemeye hazır" metni).
+- **YAP:** Dosya seçildiğinde dosya adını, uzantı rozetini ve insan dostu boyutunu (ör. `sozlesme-2026.pdf · 2.4 MB`) hemen göster; tek tıkla "Değiştir / Kaldır" imkânı ver.
+- **YAPMA:** Desteklenmeyen bir dosya bırakıldığında sessizce yoksayma; neden kabul edilmediğini anında, kibar Türkçe bir mesajla açıkla.
+
+---
+
+## 4. Türkçe Hata Mesajları ve Erişilebilirlik (A11y)
+
+### Anlaşılır, Kibar, Bilgi Sızdırmayan Türkçe Mesajlar
+Her hata mesajı **ne olduğunu** ve **kullanıcının ne yapabileceğini** tek cümlede açıklar; asla ham İngilizce istisna veya kriptografik oracle detayı göstermez:
+
+| Hata Durumu | Zorunlu Türkçe Mesaj Örneği |
+| :--- | :--- |
+| Yanlış anahtar veya tahrif edilmiş `.kdoc` | *"Belge açılamadı. Anahtar hatalı olabilir veya dosya aktarım sırasında bozulmuş/değiştirilmiş olabilir. Lütfen anahtarı kontrol edip tekrar deneyin."* |
+| Desteklenmeyen dosya türü | *"Bu dosya türü desteklenmiyor. Lütfen .pdf, .docx, .doc, .txt, .md, .rtf veya .csv formatında bir belge seçin."* |
+| Boyut sınırı aşımı | *"Seçilen dosya izin verilen maksimum boyutu (100 MB) aşıyor. Daha küçük bir belge seçin."* |
+| Bozuk / KilitDoc olmayan paket | *"Seçilen dosya geçerli bir KilitDoc (.kdoc) paketi değil."* |
+| Kaydetme iptali | Sessizce önceki duruma dön (hata alarmı gösterme). |
+
+### Klavye ve Ekran Okuyucu Erişilebilirliği
+- **YAP:** Tüm etkileşimli öğelerde tam klavye navigasyonu (`Tab`, `Shift+Tab`, `Enter`, `Space`, standart diyaloglarda `Esc`) ve görünür odak halkası (`focus-visible:ring-2`) sağla.
+- **YAP:** *View-Once* modalı açıldığında klavye odağını modal içine kilitle (*focus trap*) ve kapandığında odağı mantıklı tetikleyiciye geri döndür.
+- **YAP:** Durum değişiklikleri (kopyalandı, şifreleme tamamlandı, hata oluştu) için `aria-live="polite"` / `role="alert"` kullan; simge-yalnız düğmelerde açıklayıcı `aria-label` tanımla.
+- **YAPMA:** `<div>` veya `<span>` üzerine `onClick` koyup klavye erişimini kırma; daima semantik `<button>`, `<input>`, `<label>` ve `<main>` / `<nav>` kullan.
