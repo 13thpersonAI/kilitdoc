@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Lock } from 'lucide-react';
 import type { AppRuntimeInfo, SelectFileMode } from '../shared/ipc-types';
 import { DecryptView } from './components/DecryptView';
 import { EncryptView } from './components/EncryptView';
@@ -124,14 +123,10 @@ export function App() {
         </div>
       </main>
 
-      <footer className="px-5 py-6 text-center">
-        <p className="inline-flex items-center justify-center gap-1.5 text-xs text-kd-text-muted/80">
-          <Lock className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
-          <span>
-            Tamamen cihazınızda çalışır · Dosyalarınız hiçbir sunucuya
-            gönderilmez
-          </span>
-        </p>
+      <footer className="flex w-full justify-end px-6 py-4">
+        <span className="select-none text-[11px] font-medium tracking-wide text-kd-text-muted/70">
+          Powered by 13th
+        </span>
       </footer>
 
       {isSelfTestOpen ? (
