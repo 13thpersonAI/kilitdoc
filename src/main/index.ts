@@ -89,7 +89,7 @@ function createMainWindow(devOrigin: string | null): BrowserWindow {
     minHeight: 680,
     show: false,
     title: 'KilitDoc — Yerel Güvenli Belge Şifreleme',
-    backgroundColor: '#0B0F17',
+    backgroundColor: '#09090b',
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,

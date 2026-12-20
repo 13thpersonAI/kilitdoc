@@ -1,16 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  Check,
-  Copy,
-  Eraser,
-  FileKey2,
-  QrCode,
-  Shield,
-  ShieldAlert,
-  Timer,
-  Trash2,
-} from 'lucide-react';
+import { Check, Copy, FileKey2, KeyRound, QrCode } from 'lucide-react';
 import {
   DEFAULT_CLIPBOARD_CLEAR_SECONDS,
   mapErrorToUserMessage,
@@ -22,7 +11,6 @@ import { StatusBanner } from './StatusBanner';
 interface ViewOnceKeyModalProps {
   readonly sessionId: string;
   readonly oneTimeKey: string;
-  readonly entropyBits: number;
   readonly outputFileName: string;
   readonly usedKeyfile?: boolean;
   readonly keyfileName?: string;
@@ -42,7 +30,6 @@ const FOCUSABLE_SELECTOR = [
 export function ViewOnceKeyModal({
   sessionId,
   oneTimeKey,
-  entropyBits,
   outputFileName,
   usedKeyfile = false,
   keyfileName,
@@ -72,7 +59,7 @@ export function ViewOnceKeyModal({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const copyButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  // Modal açıldığında ekran kaydı koruması kapalıysa otomatik etkinleştir; kapandığında önceki tercihe dön
+  // Modal açıkken ekran görüntüsü koruması kapalıysa otomatik etkinleştir; kapandığında geri al
   useEffect(() => {
     const bridge = window.kilitdoc;
     if (!bridge) {
@@ -101,7 +88,7 @@ export function ViewOnceKeyModal({
         return undefined;
       })
       .catch(() => {
-        // Ekran koruması sorgusu başarısız olursa mevcut pencere koruması sürdürülür.
+        // Mevcut pencere koruması sürdürülür.
       });
 
     return () => {
@@ -113,13 +100,13 @@ export function ViewOnceKeyModal({
             onContentProtectionSync?.(restored.enabled);
           })
           .catch(() => {
-            // Geri yükleme başarısız olursa güvenli varsayılan korunur.
+            // Güvenli varsayılan korunur.
           });
       }
     };
   }, [onContentProtectionSync]);
 
-  // Odak yakalama (focus trap) ve ESC ile kazara kapatmayı kesin engelleme
+  // Odak yakalama ve ESC / pencere kapatma kilidi
   useEffect(() => {
     const previouslyFocused =
       document.activeElement instanceof HTMLElement
@@ -186,7 +173,7 @@ export function ViewOnceKeyModal({
     };
   }, []);
 
-  // 30 saniyelik pano temizleme geri sayım sayacı
+  // Pano otomatik temizleme geri sayımı
   useEffect(() => {
     if (clipboardExpiresAt === null) {
       return undefined;
@@ -219,9 +206,8 @@ export function ViewOnceKeyModal({
     const bridge = window.kilitdoc;
     if (!bridge) {
       setModalError({
-        title: 'Pano köprüsü bulunamadı',
-        message:
-          'Güvenli pano kopyalama yalnızca KilitDoc masaüstü uygulamasında çalışır.',
+        title: 'Kopyalama yapılamadı',
+        message: 'Pano erişimi yalnızca KilitDoc masaüstü uygulamasında çalışır.',
       });
       return;
     }
@@ -309,269 +295,165 @@ export function ViewOnceKeyModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="view-once-title"
-        aria-describedby="view-once-warning"
-        className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-card border border-kd-border-strong bg-kd-surface p-6 shadow-modal sm:p-7"
+        aria-describedby="view-once-desc"
+        className="max-h-[92vh] w-full max-w-[460px] overflow-y-auto rounded-card border border-kd-border-strong bg-kd-surface p-7 shadow-modal"
       >
-        {/* Başlık — Üst kapatma çarpısı (X) güvenlik gereği KESİNLİKLE yoktur */}
-        <div className="flex items-start gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-kd-warning/40 bg-kd-warning-soft text-kd-warning">
-            <ShieldAlert
-              className="h-5 w-5"
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
+        {/* Başlık — Üst kapatma (X) düğmesi güvenlik gereği yoktur */}
+        <div className="flex flex-col items-center text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-kd-primary-soft text-kd-primary">
+            <KeyRound className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
           </div>
 
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2
-                id="view-once-title"
-                className="text-lg font-semibold tracking-tight text-kd-text"
-              >
-                Tek Seferlik Erişim Anahtarı (View-Once)
-              </h2>
-              <span className="rounded-pill border border-kd-warning/40 bg-kd-warning-soft px-2.5 py-0.5 text-[11px] font-semibold text-kd-warning">
-                Yalnızca 1 Kez Gösterilir
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-pill border border-kd-success/40 bg-kd-success-soft px-2.5 py-0.5 text-[11px] font-semibold text-kd-success">
-                <Shield
-                  className="h-3 w-3"
-                  strokeWidth={2}
-                  aria-hidden="true"
-                />
-                Ekran Kaydı Koruması Aktif
-              </span>
-            </div>
-            <p className="mt-1 truncate text-xs text-kd-text-muted">
-              Şifreli paket kaydedildi:{' '}
-              <span className="font-mono font-medium text-kd-text">
-                {outputFileName}
-              </span>
-            </p>
-          </div>
-        </div>
+          <h2
+            id="view-once-title"
+            className="mt-4 text-lg font-semibold tracking-tight text-kd-text"
+          >
+            Erişim Şifreniz Hazır
+          </h2>
 
-        {/* Kritik Güvenlik Uyarısı */}
-        <div
-          id="view-once-warning"
-          className="mt-4 flex items-start gap-3 rounded-control border border-kd-warning/40 bg-kd-warning-soft/80 p-3.5"
-        >
-          <AlertTriangle
-            className="mt-0.5 h-4 w-4 shrink-0 text-kd-warning"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <p className="text-xs leading-relaxed font-medium text-kd-text">
-            Bu anahtar yalnızca 1 kez gösterilir ve hiçbir yere kaydedilmez.
-            Pencereyi kapattığınızda tekrar görüntülenemez ve anahtar kurtarma
-            seçeneği yoktur.
+          <p
+            id="view-once-desc"
+            className="mt-1.5 text-[13px] leading-relaxed text-kd-text-muted"
+          >
+            Bu şifre yalnızca bir kez gösterilir ve kaydedilmez. Dosyayı açacak
+            kişiye ayrı bir kanaldan iletin.
+          </p>
+
+          <p className="mt-2 max-w-full truncate text-xs text-kd-text-muted/80">
+            {outputFileName}
           </p>
         </div>
 
-        {/* Keyfile 2FA Hatırlatma Rozeti */}
-        {usedKeyfile ? (
-          <div
-            role="note"
-            className="mt-3 flex items-start gap-3 rounded-control border border-kd-primary/40 bg-kd-primary-soft/65 p-3.5"
-          >
-            <FileKey2
-              className="mt-0.5 h-4 w-4 shrink-0 text-kd-primary"
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-pill border border-kd-primary/40 bg-kd-surface px-2 py-0.5 text-[11px] font-semibold text-kd-primary">
-                  Keyfile 2FA Etkin
-                </span>
-                {keyfileName ? (
-                  <span className="truncate font-mono text-[11px] font-medium text-kd-text">
-                    {keyfileName}
-                  </span>
-                ) : null}
-              </div>
-              <p className="text-xs leading-relaxed text-kd-text">
-                B kişisinin dosyayı açabilmesi için bu anahtara ek olarak
-                seçilen Keyfile dosyasına da ihtiyacı vardır.
-              </p>
-            </div>
-          </div>
-        ) : null}
-
-        {/* 4'lü Blok Monospace Anahtar Kartı */}
+        {/* 4'lü Blok Şifre Kartı */}
         <div className="mt-5">
-          <KeyDisplay rawKey={oneTimeKey} entropyBits={entropyBits} />
+          <KeyDisplay rawKey={oneTimeKey} />
         </div>
 
-        {/* Çevrimdışı QR Kod Alanı (Hava Boşluklu Aktarım) */}
-        <div className="mt-4 rounded-control border border-kd-border bg-kd-surface-subtle/50 p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <QrCode
-                className="h-4 w-4 text-kd-primary"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              <span className="text-xs font-semibold text-kd-text">
-                Çevrimdışı QR Kod (Hava Boşluklu Aktarım)
-              </span>
-            </div>
+        {/* Aksiyon Satırı: Şifreyi Kopyala + QR Kod */}
+        <div className="mt-4 flex items-center gap-2">
+          <button
+            ref={copyButtonRef}
+            type="button"
+            disabled={isCopying || isConfirming}
+            onClick={() => {
+              void handleCopyKey();
+            }}
+            className={`inline-flex flex-1 items-center justify-center gap-2 rounded-control px-4 py-2.5 text-[13px] font-semibold transition-colors duration-150 disabled:opacity-50 ${
+              copiedJustNow
+                ? 'bg-kd-success-soft text-kd-success ring-1 ring-kd-success/30'
+                : 'bg-kd-primary text-kd-primary-fg hover:bg-kd-primary-hover'
+            }`}
+          >
+            {copiedJustNow ? (
+              <>
+                <Check className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+                <span className="truncate tabular-nums">
+                  Kopyalandı · {remainingSeconds} sn sonra silinecek
+                </span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{isCopying ? 'Kopyalanıyor…' : 'Şifreyi Kopyala'}</span>
+              </>
+            )}
+          </button>
 
-            <button
-              type="button"
-              aria-expanded={showQrCode}
-              disabled={isConfirming}
-              onClick={() => setShowQrCode((current) => !current)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors duration-150 disabled:opacity-50 ${
-                showQrCode
-                  ? 'border-kd-primary bg-kd-primary-soft text-kd-primary'
-                  : 'border-kd-border-strong bg-kd-surface text-kd-text hover:border-kd-primary hover:bg-kd-elevated'
-              }`}
-            >
-              <QrCode
-                className="h-3.5 w-3.5"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              {showQrCode ? 'QR Kodu Gizle' : 'QR Kod Göster'}
-            </button>
-          </div>
+          <button
+            type="button"
+            aria-expanded={showQrCode}
+            disabled={isConfirming}
+            onClick={() => setShowQrCode((current) => !current)}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-control border px-3.5 py-2.5 text-[13px] font-medium transition-colors duration-150 disabled:opacity-50 ${
+              showQrCode
+                ? 'border-kd-primary bg-kd-primary-soft text-kd-primary'
+                : 'border-kd-border bg-kd-elevated text-kd-text hover:border-kd-border-strong'
+            }`}
+          >
+            <QrCode className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            <span>QR Kod</span>
+          </button>
+        </div>
 
-          {showQrCode ? (
-            <div className="mt-3.5 flex flex-col items-center gap-4 border-t border-kd-border pt-3.5 sm:flex-row sm:items-center">
-              <div className="shrink-0 rounded-control border border-kd-border-strong bg-white p-2 shadow-xs">
-                <QrCodeSvg value={oneTimeKey} size={172} />
+        {/* İnce Pano Geri Sayım Çizgisi */}
+        <div aria-live="polite" className="mt-2.5">
+          {clipboardExpiresAt !== null ? (
+            <div className="space-y-1.5">
+              <div
+                role="progressbar"
+                aria-label="Pano otomatik temizleme geri sayımı"
+                aria-valuenow={remainingSeconds}
+                aria-valuemin={0}
+                aria-valuemax={clipboardTotalSeconds}
+                className="h-1 w-full overflow-hidden rounded-full bg-kd-elevated"
+              >
+                <div
+                  className="h-full rounded-full bg-kd-success transition-[width] duration-100 ease-linear"
+                  style={{ width: `${progressPercent}%` }}
+                />
               </div>
-
-              <div className="space-y-2 text-center sm:text-left">
-                <p className="text-xs leading-relaxed font-medium text-kd-text">
-                  Hava boşluklu (air-gapped) aktarım: B kişisi bu QR kodu
-                  telefon kamerasıyla doğrudan okutabilir.
-                </p>
-                <p className="text-[11px] leading-relaxed text-kd-text-muted">
-                  QR kod %100 yerel olarak cihazınızda inline SVG biçiminde
-                  üretilir; hiçbir harici servise veya ağa veri gönderilmez.
-                </p>
+              <div className="flex items-center justify-between text-[11px] text-kd-text-muted">
+                <span>Panodan otomatik olarak silinecek</span>
+                <button
+                  type="button"
+                  disabled={isClearingClipboard || isConfirming}
+                  onClick={() => {
+                    void handleClearClipboardNow();
+                  }}
+                  className="font-medium text-kd-text-muted underline underline-offset-2 transition-colors hover:text-kd-text disabled:opacity-50"
+                >
+                  Şimdi temizle
+                </button>
               </div>
             </div>
+          ) : clipboardClearedNotice ? (
+            <p className="text-center text-xs text-kd-success">
+              Pano temizlendi.
+            </p>
           ) : null}
         </div>
 
-        {/* Tek Tıkla Kopyala ve 30 sn Pano Temizleme Geri Sayımı */}
-        <div className="mt-4 space-y-3 rounded-control border border-kd-border bg-kd-surface-subtle/60 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <button
-              ref={copyButtonRef}
-              type="button"
-              disabled={isCopying || isConfirming}
-              onClick={() => {
-                void handleCopyKey();
-              }}
-              className={`inline-flex items-center justify-center gap-2 rounded-control px-4 py-2 text-xs font-semibold transition-colors duration-150 ${
-                copiedJustNow
-                  ? 'border border-kd-success/40 bg-kd-success-soft text-kd-success'
-                  : 'bg-kd-primary text-kd-primary-fg hover:bg-kd-primary-hover'
-              } disabled:opacity-50`}
-            >
-              {copiedJustNow ? (
-                <>
-                  <Check
-                    className="h-4 w-4"
-                    strokeWidth={2}
-                    aria-hidden="true"
-                  />
-                  Ham Anahtar Kopyalandı
-                </>
-              ) : (
-                <>
-                  <Copy
-                    className="h-4 w-4"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                  {isCopying ? 'Kopyalanıyor…' : 'Tek Tıkla Kopyala'}
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              disabled={isClearingClipboard || isConfirming}
-              onClick={() => {
-                void handleClearClipboardNow();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-control border border-kd-border-strong bg-kd-surface px-3 py-2 text-xs font-semibold text-kd-text transition-colors duration-150 hover:border-kd-warning/50 hover:bg-kd-elevated disabled:opacity-50"
-            >
-              <Eraser
-                className="h-3.5 w-3.5 text-kd-text-muted"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              Panoyu Şimdi Temizle
-            </button>
+        {/* Yerel QR Kod Alanı */}
+        {showQrCode ? (
+          <div className="mt-4 flex flex-col items-center gap-3 rounded-control border border-kd-border bg-kd-elevated/60 p-4 text-center">
+            <div className="rounded-xl bg-white p-2.5 shadow-xs">
+              <QrCodeSvg value={oneTimeKey} size={160} />
+            </div>
+            <p className="text-xs text-kd-text-muted">
+              Telefon kamerasıyla okutarak şifreyi aktarabilirsiniz
+            </p>
           </div>
+        ) : null}
 
-          <div aria-live="polite" className="min-h-[1.25rem]">
-            {clipboardExpiresAt !== null ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-kd-warning">
-                    <Timer
-                      className="h-3.5 w-3.5"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                    Pano güvenliği için otomatik temizleme sayacı
-                  </span>
-                  <span className="font-mono font-semibold text-kd-text tabular-nums">
-                    {remainingSeconds} sn kaldı
-                  </span>
-                </div>
-                <div
-                  role="progressbar"
-                  aria-label="Pano otomatik temizleme geri sayımı"
-                  aria-valuenow={remainingSeconds}
-                  aria-valuemin={0}
-                  aria-valuemax={clipboardTotalSeconds}
-                  className="h-1.5 w-full overflow-hidden rounded-full bg-kd-surface"
-                >
-                  <div
-                    className="h-full rounded-full bg-kd-warning transition-[width] duration-100 ease-linear"
-                    style={{ width: `${progressPercent}%` }}
-                  />
-                </div>
-              </div>
-            ) : clipboardClearedNotice ? (
-              <p className="text-xs font-medium text-kd-success">
-                Pano temizlendi — panodaki tek seferlik anahtar kaldırıldı.
-              </p>
-            ) : (
-              <p className="text-xs text-kd-text-muted">
-                Kopyalandığında pano güvenliğiniz için 30 saniye sonra otomatik
-                temizlenir.
-              </p>
-            )}
+        {/* Ek Anahtar Dosyası 1 Satırlık Hatırlatma */}
+        {usedKeyfile ? (
+          <div
+            role="note"
+            className="mt-4 flex items-center gap-2 rounded-control border border-kd-border bg-kd-elevated/60 px-3 py-2.5 text-xs text-kd-text-muted"
+          >
+            <FileKey2
+              className="h-4 w-4 shrink-0 text-kd-primary"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span className="truncate">
+              Ek anahtar dosyası{' '}
+              {keyfileName ? (
+                <strong className="font-medium text-kd-text">{keyfileName}</strong>
+              ) : null}{' '}
+              de dosyayı açarken gerekecektir.
+            </span>
           </div>
-        </div>
+        ) : null}
 
-        {/* Ayrı Kanal İpucu */}
-        <p className="mt-3 text-xs text-kd-text-muted">
-          <strong className="font-semibold text-kd-text">Güvenlik İpucu:</strong>{' '}
-          Şifreli <span className="font-mono">.kdoc</span> dosyasını (ör.
-          e-posta) ve bu anahtarı (ör. SMS, telefon veya ayrı mesajlaşma) farklı
-          kanallardan paylaşın.
-        </p>
-
-        {/* ESC Engelleme Hatırlatması */}
+        {/* ESC Engelleme İpucu */}
         {escapeHint ? (
           <p
             role="status"
             aria-live="polite"
-            className="mt-3 rounded-lg border border-kd-warning/35 bg-kd-warning-soft/60 px-3 py-2 text-xs font-medium text-kd-text"
+            className="mt-3 text-center text-xs text-kd-text-muted"
           >
-            Güvenliğiniz için bu kasa ESC tuşu veya dışarıya tıklanarak
-            kapatılamaz. Lütfen anahtarı kaydettiğinizi aşağıdaki onay kutusuyla
-            doğrulayın.
+            Pencereyi kapatmak için şifreyi aldığınızı aşağıda onaylayın.
           </p>
         ) : null}
 
@@ -586,9 +468,9 @@ export function ViewOnceKeyModal({
           </div>
         ) : null}
 
-        {/* Zorunlu Onay Kutusu ve Kapatma Aksiyonu */}
-        <div className="mt-5 space-y-4 border-t border-kd-border pt-4">
-          <label className="flex cursor-pointer items-start gap-3 rounded-control border border-kd-border bg-kd-surface-subtle/50 p-3.5 transition-colors duration-150 hover:border-kd-border-strong">
+        {/* Alt Onay ve Kapatma */}
+        <div className="mt-6 space-y-3.5 border-t border-kd-border pt-5">
+          <label className="flex cursor-pointer items-center gap-2.5 select-none">
             <input
               type="checkbox"
               checked={hasConfirmedSave}
@@ -599,34 +481,23 @@ export function ViewOnceKeyModal({
                   setEscapeHint(false);
                 }
               }}
-              className="mt-0.5 h-4 w-4 shrink-0 accent-kd-primary"
+              className="h-4 w-4 shrink-0 rounded accent-kd-primary"
             />
-            <span className="text-xs leading-relaxed font-medium text-kd-text">
-              Anahtarı güvenli şekilde kaydettim, bellekten sil — pencere
-              kapandığında bu anahtarın bir daha görüntülenemeyeceğini
-              anlıyorum.
+            <span className="text-[13px] font-medium text-kd-text">
+              Şifreyi güvenli bir yere aldım
             </span>
           </label>
 
-          <div className="flex justify-end">
-            <button
-              type="button"
-              disabled={!hasConfirmedSave || isConfirming}
-              onClick={() => {
-                void handleConfirmAndDestroy();
-              }}
-              className="inline-flex items-center justify-center gap-2 rounded-control bg-kd-danger-bg px-5 py-2.5 text-sm font-semibold text-kd-danger-fg shadow-xs transition-opacity duration-150 hover:opacity-90 disabled:opacity-40"
-            >
-              <Trash2
-                className="h-4 w-4"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              {isConfirming
-                ? 'Bellekten Siliniyor…'
-                : 'Onayla ve Bellekten Sil'}
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={!hasConfirmedSave || isConfirming}
+            onClick={() => {
+              void handleConfirmAndDestroy();
+            }}
+            className="inline-flex w-full items-center justify-center rounded-control bg-kd-text px-5 py-2.5 text-sm font-semibold text-kd-bg transition-opacity duration-150 hover:opacity-90 disabled:opacity-35"
+          >
+            {isConfirming ? 'Kapatılıyor…' : 'Tamam, Kapat'}
+          </button>
         </div>
       </div>
     </div>

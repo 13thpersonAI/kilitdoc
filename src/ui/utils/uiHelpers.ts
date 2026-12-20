@@ -552,47 +552,47 @@ export function getProgressStageInfo(
     case 'reading':
       return {
         stage,
-        label: mode === 'encrypt' ? 'Belge okunuyor' : 'Kapsayıcı okunuyor',
+        label: 'Dosya okunuyor…',
         detail:
           mode === 'encrypt'
-            ? 'Belge yerel bellekten doğrulanarak okunuyor…'
-            : '.kdoc başlık ve kapsayıcı yapısı doğrulanıyor…',
+            ? 'Belgeniz şifreleme için hazırlanıyor.'
+            : 'Şifreli dosya kontrol ediliyor.',
       };
     case 'deriving-key':
       return {
         stage,
-        label: 'Güvenli anahtar türetiliyor',
-        detail: 'Argon2id ile kaba kuvvet korumalı anahtar türetiliyor…',
+        label: 'Güvenlik anahtarı hazırlanıyor…',
+        detail: 'Güçlü koruma anahtarı cihazınızda oluşturuluyor.',
       };
     case 'encrypting':
       return {
         stage,
-        label: 'Belge şifreleniyor',
-        detail: 'Belge ve üst veriler kimlik doğrulamalı şifreleme ile mühürleniyor…',
+        label: 'Dosya kilitleniyor…',
+        detail: 'Belgeniz güvenle şifreleniyor.',
       };
     case 'decrypting':
       return {
         stage,
-        label: 'Bütünlük doğrulanıyor ve çözülüyor',
-        detail: 'AEAD doğrulama etiketi ve SHA-256 bütünlüğü kontrol ediliyor…',
+        label: 'Dosya çözülüyor…',
+        detail: 'Şifre doğrulanıyor ve belge açılıyor.',
       };
     case 'writing':
       return {
         stage,
-        label: 'Atomik olarak kaydediliyor',
+        label: 'Kaydediliyor…',
         detail:
           mode === 'encrypt'
-            ? 'Şifreli .kdoc paketi güvenli biçimde diske yazılıyor…'
-            : 'Orijinal belge eksiksiz biçimde hedef klasöre kaydediliyor…',
+            ? 'Şifreli dosyanız kaydediliyor.'
+            : 'Orijinal dosyanız kaydediliyor.',
       };
     case 'done':
       return {
         stage,
-        label: mode === 'encrypt' ? 'Şifreleme tamamlandı' : 'Belge güvenle çözüldü',
+        label: mode === 'encrypt' ? 'Tamamlandı' : 'Dosya açıldı',
         detail:
           mode === 'encrypt'
-            ? 'Tek seferlik anahtarınız hazırlanıyor…'
-            : 'Tüm doğrulamalar başarıyla geçti.',
+            ? 'Erişim şifreniz hazırlanıyor…'
+            : 'Belgeniz güvenle açıldı.',
       };
   }
 }

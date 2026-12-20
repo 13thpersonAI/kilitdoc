@@ -22,29 +22,29 @@ const VARIANT_STYLES: Readonly<
     StatusBannerVariant,
     {
       readonly container: string;
-      readonly iconWrap: string;
+      readonly icon: string;
       readonly title: string;
     }
   >
 > = {
   error: {
-    container: 'border-kd-danger/35 bg-kd-danger-soft/70',
-    iconWrap: 'bg-kd-danger/15 text-kd-danger',
+    container: 'border-kd-danger/25 bg-kd-danger-soft',
+    icon: 'text-kd-danger',
     title: 'text-kd-danger',
   },
   success: {
-    container: 'border-kd-success/35 bg-kd-success-soft/70',
-    iconWrap: 'bg-kd-success/15 text-kd-success',
+    container: 'border-kd-success/25 bg-kd-success-soft',
+    icon: 'text-kd-success',
     title: 'text-kd-success',
   },
   warning: {
-    container: 'border-kd-warning/40 bg-kd-warning-soft/70',
-    iconWrap: 'bg-kd-warning/15 text-kd-warning',
+    container: 'border-kd-warning/25 bg-kd-warning-soft',
+    icon: 'text-kd-warning',
     title: 'text-kd-warning',
   },
   info: {
-    container: 'border-kd-primary/35 bg-kd-primary-soft/70',
-    iconWrap: 'bg-kd-primary/15 text-kd-primary',
+    container: 'border-kd-primary/25 bg-kd-primary-soft',
+    icon: 'text-kd-primary',
     title: 'text-kd-primary',
   },
 };
@@ -64,11 +64,9 @@ export function StatusBanner({
     <div
       role={isUrgent ? 'alert' : 'status'}
       aria-live={isUrgent ? 'assertive' : 'polite'}
-      className={`flex items-start gap-3.5 rounded-control border p-4 transition-colors duration-150 ${styles.container}`}
+      className={`flex items-start gap-3 rounded-control border px-3.5 py-3 transition-colors duration-150 ${styles.container}`}
     >
-      <div
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${styles.iconWrap}`}
-      >
+      <div className={`mt-0.5 shrink-0 ${styles.icon}`}>
         {variant === 'error' && (
           <AlertCircle className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
         )}
@@ -83,16 +81,16 @@ export function StatusBanner({
         )}
       </div>
 
-      <div className="min-w-0 flex-1 space-y-1">
-        <p className={`text-sm font-semibold ${styles.title}`}>{title}</p>
-        <p className="text-xs leading-relaxed text-kd-text">{message}</p>
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p className={`text-[13px] font-semibold ${styles.title}`}>{title}</p>
+        <p className="text-xs leading-relaxed text-kd-text-muted">{message}</p>
 
         {actionLabel && onAction ? (
-          <div className="pt-2">
+          <div className="pt-1.5">
             <button
               type="button"
               onClick={onAction}
-              className="inline-flex items-center rounded-lg border border-kd-border-strong bg-kd-surface px-3 py-1.5 text-xs font-semibold text-kd-text transition-colors duration-150 hover:bg-kd-elevated"
+              className="text-xs font-medium text-kd-text underline decoration-kd-border-strong underline-offset-4 transition-colors hover:decoration-kd-text"
             >
               {actionLabel}
             </button>
@@ -105,7 +103,7 @@ export function StatusBanner({
           type="button"
           onClick={onDismiss}
           aria-label="Bildirimi kapat"
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-kd-text-muted transition-colors duration-150 hover:bg-kd-surface/70 hover:text-kd-text"
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-kd-text-muted transition-colors duration-150 hover:bg-kd-surface/60 hover:text-kd-text"
         >
           <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
         </button>

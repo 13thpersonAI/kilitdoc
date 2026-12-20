@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Lock } from 'lucide-react';
 import type { AppRuntimeInfo, SelectFileMode } from '../shared/ipc-types';
 import { DecryptView } from './components/DecryptView';
 import { EncryptView } from './components/EncryptView';
@@ -36,7 +37,7 @@ export function App() {
         }
       })
       .catch(() => {
-        // Köprü yanıt vermezse güvenli varsayılan çevrimdışı bilgi gösterilir.
+        // Köprü yanıt vermezse varsayılan sürüm metni kullanılır.
       });
 
     void bridge
@@ -74,7 +75,7 @@ export function App() {
         setContentProtectionEnabled(state.enabled);
       })
       .catch(() => {
-        // Hata durumunda mevcut gerçek durum korunur.
+        // Hata durumunda mevcut durum korunur.
       })
       .finally(() => {
         setContentProtectionBusy(false);
@@ -103,10 +104,11 @@ export function App() {
         contentProtectionBusy={contentProtectionBusy}
         onToggleContentProtection={handleToggleContentProtection}
         onOpenSelfTest={() => setIsSelfTestOpen(true)}
+        appVersion={appInfo?.version ?? '2.0'}
       />
 
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-6 py-7">
-        <div className="rounded-card border border-kd-border bg-kd-surface p-6 shadow-card sm:p-7">
+      <main className="mx-auto flex w-full max-w-[540px] flex-1 flex-col justify-center px-5 py-10">
+        <div className="rounded-card border border-kd-border bg-kd-surface p-7 shadow-card sm:p-8">
           {activeMode === 'encrypt' ? (
             <EncryptView
               key="encrypt-view"
@@ -119,62 +121,17 @@ export function App() {
               onNavigationLockChange={setIsNavigationLocked}
             />
           )}
-
-          <div
-            aria-label="Kriptografik güvenlik özeti"
-            className="mt-6 grid grid-cols-2 gap-2.5 border-t border-kd-border pt-5 sm:grid-cols-4"
-          >
-            <div className="rounded-control border border-kd-border bg-kd-surface-subtle/60 px-3 py-2.5">
-              <p className="text-[11px] font-medium text-kd-text-muted">
-                Anahtar Türetme
-              </p>
-              <p className="mt-0.5 font-mono text-xs font-semibold text-kd-text tabular-nums">
-                Argon2id (64–256 MiB)
-              </p>
-            </div>
-
-            <div className="rounded-control border border-kd-border bg-kd-surface-subtle/60 px-3 py-2.5">
-              <p className="text-[11px] font-medium text-kd-text-muted">
-                Çift Kaskad AEAD
-              </p>
-              <p className="mt-0.5 font-mono text-xs font-semibold text-kd-text tabular-nums">
-                AES-GCM + ChaCha20
-              </p>
-            </div>
-
-            <div className="rounded-control border border-kd-border bg-kd-surface-subtle/60 px-3 py-2.5">
-              <p className="text-[11px] font-medium text-kd-text-muted">
-                Gizlilik &amp; 2FA
-              </p>
-              <p className="mt-0.5 font-mono text-xs font-semibold text-kd-text tabular-nums">
-                PADME · Keyfile 2FA
-              </p>
-            </div>
-
-            <div className="rounded-control border border-kd-border bg-kd-surface-subtle/60 px-3 py-2.5">
-              <p className="text-[11px] font-medium text-kd-text-muted">
-                Kasa &amp; Ekran
-              </p>
-              <p className="mt-0.5 font-mono text-xs font-semibold text-kd-text tabular-nums">
-                View-Once · DWM Koru
-              </p>
-            </div>
-          </div>
         </div>
       </main>
 
-      <footer className="border-t border-kd-border bg-kd-surface/80">
-        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-6 py-3 text-xs text-kd-text-muted">
+      <footer className="px-5 py-6 text-center">
+        <p className="inline-flex items-center justify-center gap-1.5 text-xs text-kd-text-muted/80">
+          <Lock className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
           <span>
-            Dış ağ bağlantısı kapalı · Sandbox, Context Isolation &amp; Ekran
-            Koruması etkin
+            Tamamen cihazınızda çalışır · Dosyalarınız hiçbir sunucuya
+            gönderilmez
           </span>
-          <span className="font-mono tabular-nums">
-            {appInfo
-              ? `${appInfo.appName} v${appInfo.version} · Electron ${appInfo.electronVersion}`
-              : 'KilitDoc v2.0 · Yerel Masaüstü'}
-          </span>
-        </div>
+        </p>
       </footer>
 
       {isSelfTestOpen ? (

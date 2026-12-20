@@ -14,19 +14,15 @@ export function ThemeToggle({ theme, onToggle }: ThemeToggleProps) {
     <button
       type="button"
       onClick={onToggle}
-      aria-label={
-        isDark
-          ? 'Açık temaya geç (Porcelain Paper)'
-          : 'Koyu temaya geç (Obsidian Vault)'
-      }
+      aria-label={isDark ? 'Açık temaya geç' : 'Koyu temaya geç'}
       aria-pressed={!isDark}
       title={isDark ? 'Açık temaya geç' : 'Koyu temaya geç'}
-      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-kd-border bg-kd-surface-subtle text-kd-text transition-colors duration-150 hover:border-kd-border-strong hover:bg-kd-elevated"
+      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-kd-text-muted transition-colors duration-150 hover:bg-kd-elevated hover:text-kd-text"
     >
       {isDark ? (
-        <Sun className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+        <Sun className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
       ) : (
-        <Moon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+        <Moon className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
       )}
     </button>
   );

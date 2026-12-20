@@ -1,13 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  CheckCircle2,
-  FileLock2,
-  PlusCircle,
-  ShieldCheck,
-} from 'lucide-react';
+import { Check, FileLock2 } from 'lucide-react';
 import type {
   EncryptOutputFormat,
-  IpcAlphabetProfileId,
   IpcCipherMode,
   IpcSecurityProfile,
   OperationProgress,
@@ -20,11 +14,8 @@ import {
   DEFAULT_OUTPUT_FORMAT,
   DEFAULT_SECURITY_PROFILE,
   formatBytes,
-  formatEncryptionShieldBadges,
-  formatFingerprintShort,
   KEY_DEFAULT_LENGTH,
   mapErrorToUserMessage,
-  type SecurityBadgeTone,
   type SelectedFileSummary,
   type SelectedKeyfileSummary,
 } from '../utils/uiHelpers';
@@ -32,7 +23,6 @@ import { EncryptOptions } from './EncryptOptions';
 import { FileDropzone } from './FileDropzone';
 import { ProgressPanel } from './ProgressPanel';
 import { StatusBanner } from './StatusBanner';
-import { StepIndicator, type StepItem } from './StepIndicator';
 import { ViewOnceKeyModal } from './ViewOnceKeyModal';
 
 interface EncryptViewProps {
@@ -43,45 +33,14 @@ interface EncryptViewProps {
 interface ActiveViewOnceSession {
   readonly sessionId: string;
   readonly oneTimeKey: string;
-  readonly entropyBits: number;
   readonly outputFileName: string;
   readonly usedKeyfile: boolean;
   readonly keyfileName?: string;
 }
 
 interface CompletedEncryptionSummary {
-  readonly outputFormat: EncryptOutputFormat;
-  readonly securityProfile: IpcSecurityProfile;
-  readonly cipherMode: IpcCipherMode;
-  readonly isPadded: boolean;
-  readonly usedKeyfile: boolean;
-  readonly outputPath: string;
   readonly outputFileName: string;
   readonly outputSize: number;
-  readonly originalName: string;
-  readonly originalSize: number;
-  readonly sha256: string;
-  readonly keyLength: number;
-  readonly entropyBits: number;
-}
-
-const ENCRYPT_STEPS: readonly [StepItem, StepItem, StepItem] = [
-  { number: 1, label: 'Belge Seç' },
-  { number: 2, label: 'Ayarlar' },
-  { number: 3, label: 'Sonuç' },
-];
-
-function getBadgeToneClasses(tone: SecurityBadgeTone): string {
-  switch (tone) {
-    case 'primary':
-      return 'border-kd-primary/35 bg-kd-primary-soft text-kd-primary';
-    case 'success':
-      return 'border-kd-success/35 bg-kd-success-soft text-kd-success';
-    case 'warning':
-      return 'border-kd-warning/40 bg-kd-warning-soft text-kd-warning';
-    default:
-      return 'border-kd-border bg-kd-surface text-kd-text-muted';
-  }
 }
 
 export function EncryptView({
@@ -92,9 +51,6 @@ export function EncryptView({
     null,
   );
   const [keyLength, setKeyLength] = useState<number>(KEY_DEFAULT_LENGTH);
-  const [alphabetProfile, setAlphabetProfile] = useState<IpcAlphabetProfileId>(
-    DEFAULT_ALPHABET_PROFILE,
-  );
   const [anonymousOutputName, setAnonymousOutputName] =
     useState<boolean>(false);
   const [outputFormat, setOutputFormat] = useState<EncryptOutputFormat>(
@@ -127,12 +83,11 @@ export function EncryptView({
 
   const activeOperationIdRef = useRef<string | null>(null);
 
-  // İşlem sürerken veya View-Once kasası açıkken sekme geçişini kilitle
+  // İşlem sürerken veya şifre penceresi açıkken sekme geçişini kilitle
   useEffect(() => {
     onNavigationLockChange(isEncrypting || viewOnceSession !== null);
   }, [isEncrypting, viewOnceSession, onNavigationLockChange]);
 
-  // Bileşen ayrılırken kilit ve hassas referansları temizle
   useEffect(() => {
     return () => {
       activeOperationIdRef.current = null;
@@ -140,7 +95,6 @@ export function EncryptView({
     };
   }, [onNavigationLockChange]);
 
-  // Ana süreçten gelen deterministik ilerleme olaylarını dinle
   useEffect(() => {
     const bridge = window.kilitdoc;
     if (!bridge) {
@@ -176,6 +130,23 @@ export function EncryptView({
     setSelectedFile(null);
   };
 
+  const handleOutputFormatChange = (nextFormat: EncryptOutputFormat): void => {
+    setOutputFormat(nextFormat);
+    if (nextFormat === 'kdoc-html') {
+      setCipherMode('aes-256-gcm');
+    } else if (securityProfile === 'paranoid') {
+      setCipherMode('cascade-aes-chacha');
+    }
+  };
+
+  const handleProtectionLevelChange = (
+    nextProfile: IpcSecurityProfile,
+    nextCipherMode: IpcCipherMode,
+  ): void => {
+    setSecurityProfile(nextProfile);
+    setCipherMode(nextCipherMode);
+  };
+
   const handleSelectKeyfile = async (): Promise<void> => {
     if (isEncrypting || isSelectingKeyfile || isGeneratingKeyfile) {
       return;
@@ -183,9 +154,8 @@ export function EncryptView({
     const bridge = window.kilitdoc;
     if (!bridge) {
       setErrorState({
-        title: 'Masaüstü köprüsü hazır değil',
-        message:
-          'Anahtar dosyası seçimi yalnızca KilitDoc Electron masaüstü uygulamasında çalışır.',
+        title: 'İşlem başlatılamadı',
+        message: 'Ek anahtar dosyası seçimi yalnızca masaüstü uygulamasında çalışır.',
       });
       return;
     }
@@ -216,9 +186,8 @@ export function EncryptView({
     const bridge = window.kilitdoc;
     if (!bridge) {
       setErrorState({
-        title: 'Masaüstü köprüsü hazır değil',
-        message:
-          'Yeni .kkey anahtar dosyası üretimi yalnızca KilitDoc Electron masaüstü uygulamasında çalışır.',
+        title: 'İşlem başlatılamadı',
+        message: 'Yeni anahtar dosyası yalnızca masaüstü uygulamasında oluşturulabilir.',
       });
       return;
     }
@@ -250,9 +219,8 @@ export function EncryptView({
     const bridge = window.kilitdoc;
     if (!bridge) {
       setErrorState({
-        title: 'Masaüstü köprüsü hazır değil',
-        message:
-          'Şifreleme işlemi yalnızca KilitDoc Electron masaüstü uygulaması içinde çalıştırılabilir.',
+        title: 'Şifreleme başlatılamadı',
+        message: 'Lütfen KilitDoc masaüstü uygulamasını yeniden başlatıp tekrar deneyin.',
       });
       return;
     }
@@ -280,7 +248,7 @@ export function EncryptView({
       const result = await bridge.encryptFile({
         inputPath: selectedFile.filePath,
         keyLength,
-        alphabetProfile,
+        alphabetProfile: DEFAULT_ALPHABET_PROFILE,
         anonymousOutputName,
         outputFormat,
         operationId,
@@ -291,31 +259,18 @@ export function EncryptView({
       });
 
       if (result.canceled) {
-        // Kaydetme iptali: sessizce önceki duruma dön (hata alarmı gösterme)
         setProgress(null);
         return;
       }
 
       setCompletedSummary({
-        outputFormat: result.outputFormat,
-        securityProfile: result.securityProfile,
-        cipherMode: result.cipherMode,
-        isPadded: result.isPadded,
-        usedKeyfile: result.usedKeyfile,
-        outputPath: result.outputPath,
         outputFileName: result.outputFileName,
         outputSize: result.outputSize,
-        originalName: result.originalName,
-        originalSize: result.originalSize,
-        sha256: result.sha256,
-        keyLength: result.keyLength,
-        entropyBits: result.entropyBits,
       });
 
       setViewOnceSession({
         sessionId: result.sessionId,
         oneTimeKey: result.oneTimeKey,
-        entropyBits: result.entropyBits,
         outputFileName: result.outputFileName,
         usedKeyfile: result.usedKeyfile,
         ...(effectiveKeyfile ? { keyfileName: effectiveKeyfile.name } : {}),
@@ -330,7 +285,6 @@ export function EncryptView({
   };
 
   const handleViewOnceConfirmed = (): void => {
-    // React state'indeki tek seferlik anahtar referansını anında "" ile sıfırla ve oturumu kapat
     setViewOnceSession((current) =>
       current ? { ...current, oneTimeKey: '' } : null,
     );
@@ -347,24 +301,8 @@ export function EncryptView({
     setErrorState(null);
   };
 
-  const currentStep: 1 | 2 | 3 =
-    completedSummary !== null || isEncrypting
-      ? 3
-      : selectedFile !== null
-        ? 2
-        : 1;
-
   const isCompletedAndConfirmed =
     completedSummary !== null && viewOnceSession === null && !isEncrypting;
-
-  const summaryShieldBadges = completedSummary
-    ? formatEncryptionShieldBadges({
-        securityProfile: completedSummary.securityProfile,
-        cipherMode: completedSummary.cipherMode,
-        isPadded: completedSummary.isPadded,
-        usedKeyfile: completedSummary.usedKeyfile,
-      })
-    : [];
 
   return (
     <section
@@ -373,26 +311,6 @@ export function EncryptView({
       aria-labelledby="tab-encrypt"
       className="space-y-6"
     >
-      <div className="space-y-1.5">
-        <h2 className="text-xl font-semibold tracking-tight text-kd-text">
-          Belgenizi Yerel Olarak Şifreleyin
-        </h2>
-        <p className="text-sm leading-relaxed text-kd-text-muted">
-          Belgeniz cihazınızdan çıkmadan Argon2id ve AES-256-GCM / Çift Kaskad
-          AEAD ile <span className="font-mono text-kd-text">.kdoc</span>{' '}
-          kapsayıcısına veya sıfır-kurulum{' '}
-          <span className="font-mono text-kd-text">.kdoc.html</span> paketine
-          dönüştürülür. Tek seferlik CSPRNG anahtarı yalnızca bir kez gösterilir
-          ve asla diske kaydedilmez.
-        </p>
-      </div>
-
-      <StepIndicator
-        steps={ENCRYPT_STEPS}
-        currentStep={currentStep}
-        allCompleted={isCompletedAndConfirmed}
-      />
-
       {errorState ? (
         <StatusBanner
           variant="error"
@@ -409,184 +327,101 @@ export function EncryptView({
           fileName={selectedFile?.name ?? ''}
         />
       ) : isCompletedAndConfirmed && completedSummary ? (
-        <div className="space-y-5 rounded-control border border-kd-success/35 bg-kd-elevated p-6 shadow-elevated">
-          <div className="flex items-start gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-kd-success-soft text-kd-success">
-              <CheckCircle2
-                className="h-5 w-5"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-base font-semibold text-kd-text">
-                  {completedSummary.outputFormat === 'kdoc-html'
-                    ? 'Çevrimdışı .kdoc.html Paketi Hazır'
-                    : 'Şifreli .kdoc Paketi Hazır'}
-                </h3>
-                <span className="inline-flex items-center gap-1 rounded-pill border border-kd-success/35 bg-kd-success-soft px-2.5 py-0.5 text-[11px] font-semibold text-kd-success">
-                  <ShieldCheck
-                    className="h-3 w-3"
-                    strokeWidth={2}
-                    aria-hidden="true"
-                  />
-                  Anahtar Bellekten Silindi
-                </span>
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-kd-text-muted">
-                Şifreli kapsayıcı atomik olarak diske yazıldı ve tek seferlik
-                anahtar uygulama belleğinden kalıcı olarak temizlendi.
-              </p>
-
-              {/* Uygulanan v2.0 Kalkan Rozetleri */}
-              <div
-                aria-label="Uygulanan güvenlik kalkanları"
-                className="mt-3 flex flex-wrap items-center gap-1.5"
-              >
-                {summaryShieldBadges.map((badge) => (
-                  <span
-                    key={badge.id}
-                    className={`inline-flex items-center rounded-pill border px-2.5 py-0.5 font-mono text-[11px] font-semibold ${getBadgeToneClasses(badge.tone)}`}
-                  >
-                    {badge.label}
-                  </span>
-                ))}
-              </div>
-            </div>
+        <div className="flex flex-col items-center py-6 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-kd-success-soft text-kd-success">
+            <Check className="h-6 w-6" strokeWidth={2.25} aria-hidden="true" />
           </div>
 
-          <dl className="grid grid-cols-1 gap-3 rounded-control border border-kd-border bg-kd-surface p-4 sm:grid-cols-2">
-            <div className="min-w-0">
-              <dt className="text-[11px] font-medium text-kd-text-muted">
-                Kaydedilen Kapsayıcı
-              </dt>
-              <dd className="mt-1 flex items-center gap-1.5 font-mono text-xs font-semibold text-kd-text">
-                <FileLock2
-                  className="h-3.5 w-3.5 shrink-0 text-kd-primary"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-                <span className="truncate">
-                  {completedSummary.outputFileName}
-                </span>
-              </dd>
-            </div>
+          <h2 className="mt-5 text-xl font-semibold tracking-tight text-kd-text">
+            Dosyanız Şifrelendi
+          </h2>
 
-            <div>
-              <dt className="text-[11px] font-medium text-kd-text-muted">
-                Paket Boyutu / Anahtar Güvenliği
-              </dt>
-              <dd className="mt-1 font-mono text-xs font-semibold text-kd-text tabular-nums">
-                {formatBytes(completedSummary.outputSize)} ·{' '}
-                {completedSummary.keyLength} krk (
-                {completedSummary.entropyBits.toFixed(1)} bit)
-              </dd>
-            </div>
+          <p className="mt-1.5 text-sm text-kd-text-muted">
+            Şifreli dosya kaydedildi ve erişim şifresi bellekten silindi.
+          </p>
 
-            <div className="min-w-0 sm:col-span-2">
-              <dt className="text-[11px] font-medium text-kd-text-muted">
-                Kayıt Konumu
-              </dt>
-              <dd className="mt-1 truncate font-mono text-xs text-kd-text">
-                {completedSummary.outputPath}
-              </dd>
-            </div>
-
-            <div className="min-w-0">
-              <dt className="text-[11px] font-medium text-kd-text-muted">
-                Orijinal Belge (Şifreli Üst Veride)
-              </dt>
-              <dd className="mt-1 truncate text-xs font-medium text-kd-text tabular-nums">
-                {completedSummary.originalName} (
-                {formatBytes(completedSummary.originalSize)})
-              </dd>
-            </div>
-
-            <div className="min-w-0">
-              <dt className="text-[11px] font-medium text-kd-text-muted">
-                SHA-256 Bütünlük Parmak İzi
-              </dt>
-              <dd className="mt-1 font-mono text-xs text-kd-text tabular-nums">
-                {formatFingerprintShort(completedSummary.sha256)}
-              </dd>
-            </div>
-          </dl>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-kd-text-muted">
-              {completedSummary.outputFormat === 'kdoc-html'
-                ? 'Paketi e-posta veya WhatsApp ile iletin; alıcı bilgisayar veya telefon tarayıcısında internetsiz açabilir.'
-                : completedSummary.usedKeyfile
-                  ? 'Paketi, tek seferlik anahtarı ve 2. faktör Keyfile dosyasını B kişisine ayrı güvenli kanallardan iletin.'
-                  : 'Paketi B kişisine e-posta, WhatsApp veya USB ile güvenle iletebilirsiniz.'}
-            </p>
-            <button
-              type="button"
-              onClick={handleResetFlow}
-              className="inline-flex items-center gap-2 rounded-control bg-kd-primary px-4 py-2.5 text-sm font-semibold text-kd-primary-fg transition-colors duration-150 hover:bg-kd-primary-hover"
-            >
-              <PlusCircle
-                className="h-4 w-4"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              Yeni Belge Şifrele
-            </button>
+          <div className="mt-6 flex w-full items-center justify-center gap-2.5 rounded-control border border-kd-border bg-kd-elevated px-4 py-3">
+            <FileLock2
+              className="h-4 w-4 shrink-0 text-kd-primary"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span className="truncate text-sm font-medium text-kd-text">
+              {completedSummary.outputFileName}
+            </span>
+            <span className="shrink-0 text-xs text-kd-text-muted tabular-nums">
+              {formatBytes(completedSummary.outputSize)}
+            </span>
           </div>
+
+          <button
+            type="button"
+            onClick={handleResetFlow}
+            className="mt-6 inline-flex w-full items-center justify-center rounded-control bg-kd-primary px-5 py-3 text-sm font-semibold text-kd-primary-fg transition-colors duration-150 hover:bg-kd-primary-hover"
+          >
+            Başka Dosya Şifrele
+          </button>
         </div>
       ) : (
-        <div className="space-y-4">
-          <FileDropzone
-            mode="encrypt"
-            selectedFile={selectedFile}
-            disabled={isEncrypting}
-            onFileSelected={handleFileSelected}
-            onFileCleared={handleFileCleared}
-            onValidationError={(title, message) =>
-              setErrorState({ title, message })
-            }
-          />
+        <>
+          <div className="space-y-1">
+            <h1 className="text-xl font-semibold tracking-tight text-kd-text">
+              Dosya Şifrele
+            </h1>
+            <p className="text-sm text-kd-text-muted">
+              Belgenizi tek seferlik bir şifreyle güvenle kilitleyin.
+            </p>
+          </div>
 
-          <EncryptOptions
-            keyLength={keyLength}
-            alphabetProfile={alphabetProfile}
-            anonymousOutputName={anonymousOutputName}
-            outputFormat={outputFormat}
-            securityProfile={securityProfile}
-            cipherMode={cipherMode}
-            enablePadding={enablePadding}
-            selectedKeyfile={selectedKeyfile}
-            isSelectingKeyfile={isSelectingKeyfile}
-            isGeneratingKeyfile={isGeneratingKeyfile}
-            canSubmit={selectedFile !== null}
-            isBusy={isEncrypting}
-            onKeyLengthChange={setKeyLength}
-            onAlphabetProfileChange={setAlphabetProfile}
-            onAnonymousOutputNameChange={setAnonymousOutputName}
-            onOutputFormatChange={setOutputFormat}
-            onSecurityProfileChange={setSecurityProfile}
-            onCipherModeChange={setCipherMode}
-            onEnablePaddingChange={setEnablePadding}
-            onSelectKeyfile={() => {
-              void handleSelectKeyfile();
-            }}
-            onGenerateKeyfile={() => {
-              void handleGenerateKeyfile();
-            }}
-            onClearKeyfile={() => setSelectedKeyfile(null)}
-            onEncrypt={() => {
-              void handleEncrypt();
-            }}
-          />
-        </div>
+          <div className="space-y-4">
+            <FileDropzone
+              mode="encrypt"
+              selectedFile={selectedFile}
+              disabled={isEncrypting}
+              onFileSelected={handleFileSelected}
+              onFileCleared={handleFileCleared}
+              onValidationError={(title, message) =>
+                setErrorState({ title, message })
+              }
+            />
+
+            {selectedFile ? (
+              <EncryptOptions
+                keyLength={keyLength}
+                anonymousOutputName={anonymousOutputName}
+                outputFormat={outputFormat}
+                securityProfile={securityProfile}
+                enablePadding={enablePadding}
+                selectedKeyfile={selectedKeyfile}
+                isSelectingKeyfile={isSelectingKeyfile}
+                isGeneratingKeyfile={isGeneratingKeyfile}
+                canSubmit={selectedFile !== null}
+                isBusy={isEncrypting}
+                onKeyLengthChange={setKeyLength}
+                onAnonymousOutputNameChange={setAnonymousOutputName}
+                onOutputFormatChange={handleOutputFormatChange}
+                onProtectionLevelChange={handleProtectionLevelChange}
+                onEnablePaddingChange={setEnablePadding}
+                onSelectKeyfile={() => {
+                  void handleSelectKeyfile();
+                }}
+                onGenerateKeyfile={() => {
+                  void handleGenerateKeyfile();
+                }}
+                onClearKeyfile={() => setSelectedKeyfile(null)}
+                onEncrypt={() => {
+                  void handleEncrypt();
+                }}
+              />
+            ) : null}
+          </div>
+        </>
       )}
 
       {viewOnceSession ? (
         <ViewOnceKeyModal
           sessionId={viewOnceSession.sessionId}
           oneTimeKey={viewOnceSession.oneTimeKey}
-          entropyBits={viewOnceSession.entropyBits}
           outputFileName={viewOnceSession.outputFileName}
           usedKeyfile={viewOnceSession.usedKeyfile}
           {...(viewOnceSession.keyfileName

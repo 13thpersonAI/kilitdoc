@@ -4,10 +4,7 @@ import {
   FileLock2,
   FileSpreadsheet,
   FileText,
-  FolderOpen,
-  RefreshCw,
-  Trash2,
-  UploadCloud,
+  X,
 } from 'lucide-react';
 import type { SelectFileMode } from '../../shared/ipc-types';
 import {
@@ -15,7 +12,6 @@ import {
   KDOC_EXTENSION,
   KDOC_HTML_EXTENSION,
   mapErrorToUserMessage,
-  SUPPORTED_DOCUMENT_EXTENSIONS,
   validateSelectedFile,
   type SelectedFileSummary,
 } from '../utils/uiHelpers';
@@ -30,7 +26,7 @@ interface FileDropzoneProps {
 }
 
 function renderFileIcon(ext: string, mode: SelectFileMode) {
-  if (mode === 'decrypt' || ext === KDOC_EXTENSION) {
+  if (mode === 'decrypt' || ext === KDOC_EXTENSION || ext === KDOC_HTML_EXTENSION) {
     return (
       <FileLock2 className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
     );
@@ -72,8 +68,8 @@ export function FileDropzone({
     const bridge = window.kilitdoc;
     if (!bridge) {
       onValidationError(
-        'Yerel dosya seçici hazır değil',
-        'KilitDoc masaüstü köprüsüne erişilemedi. Lütfen uygulamayı Electron masaüstü penceresinde çalıştırın.',
+        'Dosya seçici hazır değil',
+        'Lütfen KilitDoc masaüstü uygulamasını yeniden başlatıp tekrar deneyin.',
       );
       return;
     }
@@ -172,8 +168,8 @@ export function FileDropzone({
     const resolvedPath = bridge ? bridge.getFilePathForDrop(droppedFile) : '';
     if (!resolvedPath) {
       onValidationError(
-        'Sürüklenen dosya yolu alınamadı',
-        'Lütfen "Belge Seç" düğmesini kullanarak dosyayı doğrudan bilgisayarınızdan seçin.',
+        'Sürüklenen dosya açılamadı',
+        'Lütfen "veya bilgisayardan seçin" düğmesiyle dosyayı doğrudan seçin.',
       );
       return;
     }
@@ -194,68 +190,48 @@ export function FileDropzone({
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`rounded-control border p-4 transition-colors duration-150 ${
+        className={`flex items-center justify-between gap-3 rounded-control border px-4 py-3.5 transition-colors duration-150 ${
           isDragging
-            ? 'border-kd-primary bg-kd-primary-soft/60'
-            : 'border-kd-border-strong bg-kd-elevated'
+            ? 'border-kd-primary bg-kd-primary-soft'
+            : 'border-kd-border bg-kd-elevated'
         }`}
       >
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-kd-border bg-kd-primary-soft text-kd-primary">
-              {renderFileIcon(selectedFile.ext, mode)}
-            </div>
-
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <p className="truncate text-sm font-semibold text-kd-text">
-                  {selectedFile.name}
-                </p>
-                <span className="shrink-0 rounded-md border border-kd-border bg-kd-surface px-2 py-0.5 font-mono text-[11px] font-semibold uppercase text-kd-primary">
-                  {selectedFile.ext}
-                </span>
-              </div>
-              <p className="mt-1 flex items-center gap-2 text-xs text-kd-text-muted tabular-nums">
-                <span>{formatBytes(selectedFile.size)}</span>
-                <span aria-hidden="true">·</span>
-                <span className="truncate font-mono text-[11px]">
-                  {selectedFile.filePath}
-                </span>
-              </p>
-            </div>
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-kd-primary-soft text-kd-primary">
+            {renderFileIcon(selectedFile.ext, mode)}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              disabled={disabled || isSelecting}
-              onClick={() => {
-                void handleSelectClick();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-kd-border bg-kd-surface px-3 py-2 text-xs font-semibold text-kd-text transition-colors duration-150 hover:border-kd-border-strong hover:bg-kd-surface-subtle disabled:opacity-50"
-            >
-              <RefreshCw
-                className="h-3.5 w-3.5"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              Değiştir
-            </button>
-
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={onFileCleared}
-              aria-label="Seçili dosyayı kaldır"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-kd-border bg-kd-surface text-kd-text-muted transition-colors duration-150 hover:border-kd-danger/40 hover:bg-kd-danger-soft hover:text-kd-danger disabled:opacity-50"
-            >
-              <Trash2
-                className="h-3.5 w-3.5"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-            </button>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium text-kd-text">
+              {selectedFile.name}
+            </p>
+            <p className="mt-0.5 text-xs text-kd-text-muted tabular-nums">
+              {formatBytes(selectedFile.size)}
+            </p>
           </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            disabled={disabled || isSelecting}
+            onClick={() => {
+              void handleSelectClick();
+            }}
+            className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-kd-text-muted transition-colors duration-150 hover:bg-kd-surface hover:text-kd-text disabled:opacity-50"
+          >
+            Değiştir
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onFileCleared}
+            aria-label="Seçili dosyayı kaldır"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-kd-text-muted transition-colors duration-150 hover:bg-kd-surface hover:text-kd-text disabled:opacity-50"
+          >
+            <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+          </button>
         </div>
       </div>
     );
@@ -267,80 +243,40 @@ export function FileDropzone({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`rounded-control border-2 border-dashed p-7 text-center transition-colors duration-150 ${
+      className={`flex min-h-[220px] flex-col items-center justify-center rounded-2xl border border-dashed px-6 py-8 text-center transition-colors duration-150 ${
         isDragging
-          ? 'border-kd-primary bg-kd-primary-soft/65'
-          : 'border-kd-border-strong bg-kd-surface-subtle/60 hover:border-kd-primary/60 hover:bg-kd-elevated/70'
+          ? 'border-kd-primary bg-kd-primary-soft'
+          : 'border-kd-border-strong bg-kd-elevated/50 hover:border-kd-primary/50 hover:bg-kd-elevated/80'
       }`}
     >
       <div
-        className={`mx-auto flex h-12 w-12 items-center justify-center rounded-full transition-colors duration-150 ${
+        className={`flex h-12 w-12 items-center justify-center rounded-2xl transition-colors duration-150 ${
           isDragging
             ? 'bg-kd-primary text-kd-primary-fg'
             : 'bg-kd-primary-soft text-kd-primary'
         }`}
       >
-        <UploadCloud className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+        <FileLock2 className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
       </div>
 
-      <p className="mt-4 text-sm font-semibold text-kd-text">
-        {isDragging
-          ? mode === 'encrypt'
-            ? 'Bırakın — belge şifrelemeye hazır'
-            : 'Bırakın — .kdoc paketi çözülmeye hazır'
-          : mode === 'encrypt'
-            ? 'Şifrelenecek belgeyi buraya sürükleyip bırakın'
-            : 'Şifreli .kdoc paketini buraya sürükleyip bırakın'}
+      <p className="mt-4 text-[15px] font-medium text-kd-text">
+        {isDragging ? 'Bırakın, dosya hazır' : 'Dosyanızı buraya bırakın'}
       </p>
 
-      <p className="mt-1 text-xs text-kd-text-muted">
-        {mode === 'encrypt'
-          ? 'Belgeniz cihazınızdan çıkmadan yerel olarak şifrelenir (en fazla 100 MB).'
-          : 'KilitDoc ile oluşturulmuş .kdoc kapsayıcıları ve .kdoc.html paketleri kabul edilir.'}
-      </p>
-
-      <div className="mt-4">
-        <button
-          type="button"
-          disabled={disabled || isSelecting}
-          onClick={() => {
-            void handleSelectClick();
-          }}
-          className="inline-flex items-center gap-2 rounded-control border border-kd-border-strong bg-kd-surface px-4 py-2 text-xs font-semibold text-kd-text shadow-xs transition-colors duration-150 hover:border-kd-primary hover:bg-kd-elevated disabled:opacity-50"
-        >
-          <FolderOpen className="h-4 w-4 text-kd-primary" strokeWidth={1.75} aria-hidden="true" />
-          {isSelecting
-            ? 'Dosya seçici açılıyor…'
-            : mode === 'encrypt'
-              ? 'Bilgisayardan Belge Seç'
-              : 'Bilgisayardan .kdoc Paketi Seç'}
-        </button>
-      </div>
-
-      <div
-        className="mt-5 flex flex-wrap items-center justify-center gap-1.5"
-        aria-label="Desteklenen dosya uzantıları"
+      <button
+        type="button"
+        disabled={disabled || isSelecting}
+        onClick={() => {
+          void handleSelectClick();
+        }}
+        className="mt-2.5 rounded-lg px-3 py-1.5 text-sm font-medium text-kd-primary transition-colors duration-150 hover:bg-kd-primary-soft disabled:opacity-50"
       >
-        {mode === 'encrypt' ? (
-          SUPPORTED_DOCUMENT_EXTENSIONS.map((ext) => (
-            <span
-              key={ext}
-              className="rounded-md border border-kd-border bg-kd-surface px-2.5 py-0.5 font-mono text-[11px] font-medium text-kd-text-muted"
-            >
-              {ext}
-            </span>
-          ))
-        ) : (
-          <>
-            <span className="rounded-md border border-kd-border bg-kd-surface px-2.5 py-0.5 font-mono text-[11px] font-medium text-kd-primary">
-              {KDOC_EXTENSION}
-            </span>
-            <span className="rounded-md border border-kd-border bg-kd-surface px-2.5 py-0.5 font-mono text-[11px] font-medium text-kd-primary">
-              {KDOC_HTML_EXTENSION}
-            </span>
-          </>
-        )}
-      </div>
+        {isSelecting ? 'Dosya seçici açılıyor…' : 'veya bilgisayardan seçin'}
+      </button>
+
+      <p className="mt-5 text-xs text-kd-text-muted/80">
+        {mode === 'encrypt' ? 'PDF · Word · Metin' : '.kdoc · .kdoc.html'}
+      </p>
     </div>
   );
 }
