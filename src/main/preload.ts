@@ -10,16 +10,23 @@ import {
   type ClearClipboardResult,
   type ConfirmKeyViewedRequest,
   type ConfirmKeyViewedResult,
+  type ContentProtectionState,
   type CopyKeyRequest,
   type CopyKeyResult,
+  type CryptoSelfTestReport,
   type DecryptFileRequest,
   type DecryptFileResult,
   type EncryptFileRequest,
   type EncryptFileResult,
+  type GenerateKeyfileResult,
+  type InspectKdocRequest,
+  type InspectKdocResult,
   type KilitDocBridge,
   type OperationProgress,
   type SelectFileRequest,
   type SelectFileResult,
+  type SelectKeyfileResult,
+  type SetContentProtectionRequest,
 } from '../shared/ipc-types.js';
 
 const api: KilitDocBridge = Object.freeze({
@@ -89,6 +96,40 @@ const api: KilitDocBridge = Object.freeze({
     }
     return webUtils.getPathForFile(file);
   },
+
+  selectKeyfile: (): Promise<SelectKeyfileResult> =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.SELECT_KEYFILE,
+    ) as Promise<SelectKeyfileResult>,
+
+  generateKeyfile: (): Promise<GenerateKeyfileResult> =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.GENERATE_KEYFILE,
+    ) as Promise<GenerateKeyfileResult>,
+
+  inspectKdoc: (request: InspectKdocRequest): Promise<InspectKdocResult> =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.INSPECT_KDOC,
+      request,
+    ) as Promise<InspectKdocResult>,
+
+  runSelfTest: (): Promise<CryptoSelfTestReport> =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.RUN_SELF_TEST,
+    ) as Promise<CryptoSelfTestReport>,
+
+  setContentProtection: (
+    request: SetContentProtectionRequest,
+  ): Promise<ContentProtectionState> =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.SET_CONTENT_PROTECTION,
+      request,
+    ) as Promise<ContentProtectionState>,
+
+  getContentProtection: (): Promise<ContentProtectionState> =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.GET_CONTENT_PROTECTION,
+    ) as Promise<ContentProtectionState>,
 });
 
 contextBridge.exposeInMainWorld('kilitdoc', api);

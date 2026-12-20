@@ -8,17 +8,25 @@ import {
 import type {
   EncryptOutputFormat,
   IpcAlphabetProfileId,
+  IpcCipherMode,
+  IpcSecurityProfile,
   OperationProgress,
 } from '../../shared/ipc-types';
 import {
   createOperationId,
   DEFAULT_ALPHABET_PROFILE,
+  DEFAULT_CIPHER_MODE,
+  DEFAULT_ENABLE_PADDING,
   DEFAULT_OUTPUT_FORMAT,
+  DEFAULT_SECURITY_PROFILE,
   formatBytes,
+  formatEncryptionShieldBadges,
   formatFingerprintShort,
   KEY_DEFAULT_LENGTH,
   mapErrorToUserMessage,
+  type SecurityBadgeTone,
   type SelectedFileSummary,
+  type SelectedKeyfileSummary,
 } from '../utils/uiHelpers';
 import { EncryptOptions } from './EncryptOptions';
 import { FileDropzone } from './FileDropzone';
@@ -29,6 +37,7 @@ import { ViewOnceKeyModal } from './ViewOnceKeyModal';
 
 interface EncryptViewProps {
   readonly onNavigationLockChange: (locked: boolean) => void;
+  readonly onContentProtectionSync?: (enabled: boolean) => void;
 }
 
 interface ActiveViewOnceSession {
@@ -36,10 +45,16 @@ interface ActiveViewOnceSession {
   readonly oneTimeKey: string;
   readonly entropyBits: number;
   readonly outputFileName: string;
+  readonly usedKeyfile: boolean;
+  readonly keyfileName?: string;
 }
 
 interface CompletedEncryptionSummary {
   readonly outputFormat: EncryptOutputFormat;
+  readonly securityProfile: IpcSecurityProfile;
+  readonly cipherMode: IpcCipherMode;
+  readonly isPadded: boolean;
+  readonly usedKeyfile: boolean;
   readonly outputPath: string;
   readonly outputFileName: string;
   readonly outputSize: number;
@@ -56,7 +71,23 @@ const ENCRYPT_STEPS: readonly [StepItem, StepItem, StepItem] = [
   { number: 3, label: 'Sonuç' },
 ];
 
-export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
+function getBadgeToneClasses(tone: SecurityBadgeTone): string {
+  switch (tone) {
+    case 'primary':
+      return 'border-kd-primary/35 bg-kd-primary-soft text-kd-primary';
+    case 'success':
+      return 'border-kd-success/35 bg-kd-success-soft text-kd-success';
+    case 'warning':
+      return 'border-kd-warning/40 bg-kd-warning-soft text-kd-warning';
+    default:
+      return 'border-kd-border bg-kd-surface text-kd-text-muted';
+  }
+}
+
+export function EncryptView({
+  onNavigationLockChange,
+  onContentProtectionSync,
+}: EncryptViewProps) {
   const [selectedFile, setSelectedFile] = useState<SelectedFileSummary | null>(
     null,
   );
@@ -69,6 +100,19 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
   const [outputFormat, setOutputFormat] = useState<EncryptOutputFormat>(
     DEFAULT_OUTPUT_FORMAT,
   );
+  const [securityProfile, setSecurityProfile] = useState<IpcSecurityProfile>(
+    DEFAULT_SECURITY_PROFILE,
+  );
+  const [cipherMode, setCipherMode] =
+    useState<IpcCipherMode>(DEFAULT_CIPHER_MODE);
+  const [enablePadding, setEnablePadding] = useState<boolean>(
+    DEFAULT_ENABLE_PADDING,
+  );
+  const [selectedKeyfile, setSelectedKeyfile] =
+    useState<SelectedKeyfileSummary | null>(null);
+  const [isSelectingKeyfile, setIsSelectingKeyfile] = useState<boolean>(false);
+  const [isGeneratingKeyfile, setIsGeneratingKeyfile] =
+    useState<boolean>(false);
 
   const [isEncrypting, setIsEncrypting] = useState<boolean>(false);
   const [progress, setProgress] = useState<OperationProgress | null>(null);
@@ -88,7 +132,7 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
     onNavigationLockChange(isEncrypting || viewOnceSession !== null);
   }, [isEncrypting, viewOnceSession, onNavigationLockChange]);
 
-  // Bileşen ayrılırken kilit ve hassas anahtar state'ini temizle
+  // Bileşen ayrılırken kilit ve hassas referansları temizle
   useEffect(() => {
     return () => {
       activeOperationIdRef.current = null;
@@ -132,6 +176,72 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
     setSelectedFile(null);
   };
 
+  const handleSelectKeyfile = async (): Promise<void> => {
+    if (isEncrypting || isSelectingKeyfile || isGeneratingKeyfile) {
+      return;
+    }
+    const bridge = window.kilitdoc;
+    if (!bridge) {
+      setErrorState({
+        title: 'Masaüstü köprüsü hazır değil',
+        message:
+          'Anahtar dosyası seçimi yalnızca KilitDoc Electron masaüstü uygulamasında çalışır.',
+      });
+      return;
+    }
+
+    setErrorState(null);
+    setIsSelectingKeyfile(true);
+    try {
+      const result = await bridge.selectKeyfile();
+      if (!result.canceled) {
+        setSelectedKeyfile({
+          filePath: result.filePath,
+          name: result.name,
+          size: result.size,
+        });
+      }
+    } catch (error: unknown) {
+      const mapped = mapErrorToUserMessage(error, 'general');
+      setErrorState({ title: mapped.title, message: mapped.message });
+    } finally {
+      setIsSelectingKeyfile(false);
+    }
+  };
+
+  const handleGenerateKeyfile = async (): Promise<void> => {
+    if (isEncrypting || isSelectingKeyfile || isGeneratingKeyfile) {
+      return;
+    }
+    const bridge = window.kilitdoc;
+    if (!bridge) {
+      setErrorState({
+        title: 'Masaüstü köprüsü hazır değil',
+        message:
+          'Yeni .kkey anahtar dosyası üretimi yalnızca KilitDoc Electron masaüstü uygulamasında çalışır.',
+      });
+      return;
+    }
+
+    setErrorState(null);
+    setIsGeneratingKeyfile(true);
+    try {
+      const result = await bridge.generateKeyfile();
+      if (!result.canceled) {
+        setSelectedKeyfile({
+          filePath: result.filePath,
+          name: result.name,
+          size: result.size,
+        });
+      }
+    } catch (error: unknown) {
+      const mapped = mapErrorToUserMessage(error, 'general');
+      setErrorState({ title: mapped.title, message: mapped.message });
+    } finally {
+      setIsGeneratingKeyfile(false);
+    }
+  };
+
   const handleEncrypt = async (): Promise<void> => {
     if (!selectedFile || isEncrypting) {
       return;
@@ -146,6 +256,13 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
       });
       return;
     }
+
+    const isHtmlMode = outputFormat === 'kdoc-html';
+    const effectiveCipherMode: IpcCipherMode = isHtmlMode
+      ? 'aes-256-gcm'
+      : cipherMode;
+    const effectiveEnablePadding = isHtmlMode ? false : enablePadding;
+    const effectiveKeyfile = isHtmlMode ? null : selectedKeyfile;
 
     const operationId = createOperationId();
     activeOperationIdRef.current = operationId;
@@ -167,6 +284,10 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
         anonymousOutputName,
         outputFormat,
         operationId,
+        securityProfile,
+        cipherMode: effectiveCipherMode,
+        enablePadding: effectiveEnablePadding,
+        ...(effectiveKeyfile ? { keyfilePath: effectiveKeyfile.filePath } : {}),
       });
 
       if (result.canceled) {
@@ -177,6 +298,10 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
 
       setCompletedSummary({
         outputFormat: result.outputFormat,
+        securityProfile: result.securityProfile,
+        cipherMode: result.cipherMode,
+        isPadded: result.isPadded,
+        usedKeyfile: result.usedKeyfile,
         outputPath: result.outputPath,
         outputFileName: result.outputFileName,
         outputSize: result.outputSize,
@@ -192,6 +317,8 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
         oneTimeKey: result.oneTimeKey,
         entropyBits: result.entropyBits,
         outputFileName: result.outputFileName,
+        usedKeyfile: result.usedKeyfile,
+        ...(effectiveKeyfile ? { keyfileName: effectiveKeyfile.name } : {}),
       });
     } catch (error: unknown) {
       const mapped = mapErrorToUserMessage(error, 'encrypt');
@@ -213,6 +340,7 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
 
   const handleResetFlow = (): void => {
     setSelectedFile(null);
+    setSelectedKeyfile(null);
     setCompletedSummary(null);
     setViewOnceSession(null);
     setProgress(null);
@@ -229,6 +357,15 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
   const isCompletedAndConfirmed =
     completedSummary !== null && viewOnceSession === null && !isEncrypting;
 
+  const summaryShieldBadges = completedSummary
+    ? formatEncryptionShieldBadges({
+        securityProfile: completedSummary.securityProfile,
+        cipherMode: completedSummary.cipherMode,
+        isPadded: completedSummary.isPadded,
+        usedKeyfile: completedSummary.usedKeyfile,
+      })
+    : [];
+
   return (
     <section
       id="panel-encrypt"
@@ -241,9 +378,9 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
           Belgenizi Yerel Olarak Şifreleyin
         </h2>
         <p className="text-sm leading-relaxed text-kd-text-muted">
-          Belgeniz cihazınızdan çıkmadan Argon2id ve AES-256-GCM ile{' '}
-          <span className="font-mono text-kd-text">.kdoc</span> kapsayıcısına
-          veya sıfır-kurulum{' '}
+          Belgeniz cihazınızdan çıkmadan Argon2id ve AES-256-GCM / Çift Kaskad
+          AEAD ile <span className="font-mono text-kd-text">.kdoc</span>{' '}
+          kapsayıcısına veya sıfır-kurulum{' '}
           <span className="font-mono text-kd-text">.kdoc.html</span> paketine
           dönüştürülür. Tek seferlik CSPRNG anahtarı yalnızca bir kez gösterilir
           ve asla diske kaydedilmez.
@@ -301,6 +438,21 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
                 Şifreli kapsayıcı atomik olarak diske yazıldı ve tek seferlik
                 anahtar uygulama belleğinden kalıcı olarak temizlendi.
               </p>
+
+              {/* Uygulanan v2.0 Kalkan Rozetleri */}
+              <div
+                aria-label="Uygulanan güvenlik kalkanları"
+                className="mt-3 flex flex-wrap items-center gap-1.5"
+              >
+                {summaryShieldBadges.map((badge) => (
+                  <span
+                    key={badge.id}
+                    className={`inline-flex items-center rounded-pill border px-2.5 py-0.5 font-mono text-[11px] font-semibold ${getBadgeToneClasses(badge.tone)}`}
+                  >
+                    {badge.label}
+                  </span>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -365,7 +517,9 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
             <p className="text-xs text-kd-text-muted">
               {completedSummary.outputFormat === 'kdoc-html'
                 ? 'Paketi e-posta veya WhatsApp ile iletin; alıcı bilgisayar veya telefon tarayıcısında internetsiz açabilir.'
-                : 'Paketi B kişisine e-posta, WhatsApp veya USB ile güvenle iletebilirsiniz.'}
+                : completedSummary.usedKeyfile
+                  ? 'Paketi, tek seferlik anahtarı ve 2. faktör Keyfile dosyasını B kişisine ayrı güvenli kanallardan iletin.'
+                  : 'Paketi B kişisine e-posta, WhatsApp veya USB ile güvenle iletebilirsiniz.'}
             </p>
             <button
               type="button"
@@ -399,12 +553,28 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
             alphabetProfile={alphabetProfile}
             anonymousOutputName={anonymousOutputName}
             outputFormat={outputFormat}
+            securityProfile={securityProfile}
+            cipherMode={cipherMode}
+            enablePadding={enablePadding}
+            selectedKeyfile={selectedKeyfile}
+            isSelectingKeyfile={isSelectingKeyfile}
+            isGeneratingKeyfile={isGeneratingKeyfile}
             canSubmit={selectedFile !== null}
             isBusy={isEncrypting}
             onKeyLengthChange={setKeyLength}
             onAlphabetProfileChange={setAlphabetProfile}
             onAnonymousOutputNameChange={setAnonymousOutputName}
             onOutputFormatChange={setOutputFormat}
+            onSecurityProfileChange={setSecurityProfile}
+            onCipherModeChange={setCipherMode}
+            onEnablePaddingChange={setEnablePadding}
+            onSelectKeyfile={() => {
+              void handleSelectKeyfile();
+            }}
+            onGenerateKeyfile={() => {
+              void handleGenerateKeyfile();
+            }}
+            onClearKeyfile={() => setSelectedKeyfile(null)}
             onEncrypt={() => {
               void handleEncrypt();
             }}
@@ -418,6 +588,11 @@ export function EncryptView({ onNavigationLockChange }: EncryptViewProps) {
           oneTimeKey={viewOnceSession.oneTimeKey}
           entropyBits={viewOnceSession.entropyBits}
           outputFileName={viewOnceSession.outputFileName}
+          usedKeyfile={viewOnceSession.usedKeyfile}
+          {...(viewOnceSession.keyfileName
+            ? { keyfileName: viewOnceSession.keyfileName }
+            : {})}
+          {...(onContentProtectionSync ? { onContentProtectionSync } : {})}
           onConfirmed={handleViewOnceConfirmed}
         />
       ) : null}

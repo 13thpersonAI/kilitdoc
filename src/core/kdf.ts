@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { argon2idAsync } from '@noble/hashes/argon2.js';
 import { KilitDocError, type KilitDocErrorCode } from './errors.js';
+import { zeroize } from './memory.js';
 
 let nativeArgon2Supported: boolean | null = null;
 
@@ -52,12 +53,184 @@ export const ARGON2ID_DEFAULT_PARALLELISM = 1;
 export const ARGON2ID_DERIVED_KEY_LENGTH = 32; // 256-bit
 export const ARGON2ID_SALT_LENGTH = 16; // 128-bit
 
-export const DEFAULT_ARGON2ID_PARAMS: Readonly<Argon2idParams> = Object.freeze({
-  memoryKiB: ARGON2ID_DEFAULT_MEMORY_KIB,
-  iterations: ARGON2ID_DEFAULT_ITERATIONS,
-  parallelism: ARGON2ID_DEFAULT_PARALLELISM,
-  dkLen: ARGON2ID_DERIVED_KEY_LENGTH,
+export type SecurityProfile = 'standard' | 'high' | 'paranoid';
+
+export const ARGON2ID_PROFILES: Readonly<
+  Record<SecurityProfile, Readonly<Argon2idParams>>
+> = Object.freeze({
+  standard: Object.freeze({
+    memoryKiB: 65536, // 64 MiB
+    iterations: 3,
+    parallelism: 1,
+    dkLen: 32,
+  }),
+  high: Object.freeze({
+    memoryKiB: 131072, // 128 MiB
+    iterations: 3,
+    parallelism: 1,
+    dkLen: 32,
+  }),
+  paranoid: Object.freeze({
+    memoryKiB: 262144, // 256 MiB
+    iterations: 4,
+    parallelism: 1,
+    dkLen: 32,
+  }),
 });
+
+export const DEFAULT_ARGON2ID_PARAMS: Readonly<Argon2idParams> =
+  ARGON2ID_PROFILES.standard;
+
+const KEYFILE_COMBINE_DOMAIN = Buffer.from('KILITDOC-2FA-KEYFILE-V2\0', 'ascii');
+export const KEYFILE_DEFAULT_BYTE_LENGTH = 64; // 512-bit CSPRNG Keyfile
+export const KEYFILE_MIN_GEN_BYTE_LENGTH = 32;
+export const KEYFILE_MAX_GEN_BYTE_LENGTH = 65536;
+const HKDF_SHA512_MAX_LENGTH = 255 * 64; // RFC 5869: 255 * HashLen
+
+export function resolveSecurityProfileFromParams(
+  m: number,
+  t: number,
+  p: number,
+): SecurityProfile | 'custom' {
+  if (
+    m === ARGON2ID_PROFILES.standard.memoryKiB &&
+    t === ARGON2ID_PROFILES.standard.iterations &&
+    p === ARGON2ID_PROFILES.standard.parallelism
+  ) {
+    return 'standard';
+  }
+  if (
+    m === ARGON2ID_PROFILES.high.memoryKiB &&
+    t === ARGON2ID_PROFILES.high.iterations &&
+    p === ARGON2ID_PROFILES.high.parallelism
+  ) {
+    return 'high';
+  }
+  if (
+    m === ARGON2ID_PROFILES.paranoid.memoryKiB &&
+    t === ARGON2ID_PROFILES.paranoid.iterations &&
+    p === ARGON2ID_PROFILES.paranoid.parallelism
+  ) {
+    return 'paranoid';
+  }
+  return 'custom';
+}
+
+/**
+ * Alan-ayrıştırılmış (domain-separated) SHA-512 birleştirme ile 2FA Keyfile bağlama:
+ * `SHA-512("KILITDOC-2FA-KEYFILE-V2\0" || uint32BE(passwordBuf.len) || passwordBuf || SHA-512(keyfileBytes))`
+ *
+ * Dönen geçici Buffer çağıran tarafından kullanım sonrası mutlaka `zeroize` edilmelidir.
+ */
+export function combinePasswordWithKeyfile(
+  passwordBuf: Buffer | Uint8Array,
+  keyfileBytes: Buffer | Uint8Array,
+): Buffer {
+  if (passwordBuf.byteLength === 0) {
+    throw new KilitDocError(
+      'INVALID_KDF_PARAMS',
+      'Anahtar birleştirme için boş erişim anahtarı kabul edilemez.',
+    );
+  }
+  if (keyfileBytes.byteLength === 0) {
+    throw new KilitDocError(
+      'INVALID_KDF_PARAMS',
+      'İkinci faktör anahtar dosyası (Keyfile) boş olamaz.',
+    );
+  }
+
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(passwordBuf.byteLength, 0);
+  const keyfileHash = crypto
+    .createHash('sha512')
+    .update(keyfileBytes)
+    .digest();
+
+  try {
+    return crypto
+      .createHash('sha512')
+      .update(KEYFILE_COMBINE_DOMAIN)
+      .update(lenBuf)
+      .update(passwordBuf)
+      .update(keyfileHash)
+      .digest();
+  } finally {
+    zeroize(keyfileHash, lenBuf);
+  }
+}
+
+/**
+ * CSPRNG (`crypto.randomBytes`) ile yüksek entropili 2. faktör Keyfile baytları üretir.
+ * Varsayılan 64 bayt = 512-bit entropi.
+ */
+export function generateKeyfileBytes(
+  byteLength: number = KEYFILE_DEFAULT_BYTE_LENGTH,
+): Buffer {
+  if (
+    typeof byteLength !== 'number' ||
+    !Number.isInteger(byteLength) ||
+    byteLength < KEYFILE_MIN_GEN_BYTE_LENGTH ||
+    byteLength > KEYFILE_MAX_GEN_BYTE_LENGTH
+  ) {
+    throw new KilitDocError(
+      'INVALID_KDF_PARAMS',
+      `Keyfile uzunluğu ${KEYFILE_MIN_GEN_BYTE_LENGTH} ile ${KEYFILE_MAX_GEN_BYTE_LENGTH} bayt arasında bir tamsayı olmalıdır.`,
+    );
+  }
+  return crypto.randomBytes(byteLength);
+}
+
+/**
+ * RFC 5869 uyumlu HKDF-SHA-512 kriptografik anahtar ayrıştırma (Key Separation).
+ * Node.js yerleşik `crypto.hkdfSync` kullanır; dönen tampon çağıranca `zeroize` edilmelidir.
+ */
+export function deriveSubkeysHkdfSha512(
+  masterKey: Buffer | Uint8Array,
+  salt: Buffer | Uint8Array,
+  info: string,
+  length: number,
+): Buffer {
+  if (masterKey.byteLength === 0) {
+    throw new KilitDocError(
+      'INVALID_KDF_PARAMS',
+      'HKDF-SHA-512 için ana anahtar boş olamaz.',
+    );
+  }
+  if (salt.byteLength === 0) {
+    throw new KilitDocError(
+      'INVALID_KDF_PARAMS',
+      'HKDF-SHA-512 için tuz (salt) boş olamaz.',
+    );
+  }
+  if (typeof info !== 'string' || info.length === 0) {
+    throw new KilitDocError(
+      'INVALID_KDF_PARAMS',
+      'HKDF-SHA-512 bağlam etiketi (info) boş olamaz.',
+    );
+  }
+  if (
+    typeof length !== 'number' ||
+    !Number.isInteger(length) ||
+    length <= 0 ||
+    length > HKDF_SHA512_MAX_LENGTH
+  ) {
+    throw new KilitDocError(
+      'INVALID_KDF_PARAMS',
+      `HKDF-SHA-512 çıktı uzunluğu 1..${HKDF_SHA512_MAX_LENGTH} bayt arasında olmalıdır.`,
+    );
+  }
+
+  const infoBuf = Buffer.from(info, 'utf8');
+  const rawArrayBuffer = crypto.hkdfSync(
+    'sha512',
+    masterKey,
+    salt,
+    infoBuf,
+    length,
+  );
+  // Zero-copy görünüm: caller `zeroize` çağırdığında alttaki ArrayBuffer doğrudan sıfırlanır.
+  return Buffer.from(rawArrayBuffer);
+}
 
 /**
  * Kötü niyetli `.kdoc` başlıklarıyla aşırı RAM/CPU tüketimine (DoS) yol açabilecek

@@ -1,5 +1,13 @@
 import type { KeyboardEvent } from 'react';
-import { FileKey2, Lock, ShieldCheck, Unlock } from 'lucide-react';
+import {
+  Activity,
+  EyeOff,
+  FileKey2,
+  Lock,
+  Shield,
+  ShieldCheck,
+  Unlock,
+} from 'lucide-react';
 import type { SelectFileMode } from '../../shared/ipc-types';
 import { ThemeToggle, type ThemeMode } from './ThemeToggle';
 
@@ -9,6 +17,10 @@ interface HeaderBarProps {
   readonly modeSwitchDisabled?: boolean;
   readonly theme: ThemeMode;
   readonly onToggleTheme: () => void;
+  readonly contentProtectionEnabled: boolean;
+  readonly contentProtectionBusy?: boolean;
+  readonly onToggleContentProtection: () => void;
+  readonly onOpenSelfTest: () => void;
 }
 
 export function HeaderBar({
@@ -17,6 +29,10 @@ export function HeaderBar({
   modeSwitchDisabled = false,
   theme,
   onToggleTheme,
+  contentProtectionEnabled,
+  contentProtectionBusy = false,
+  onToggleContentProtection,
+  onOpenSelfTest,
 }: HeaderBarProps) {
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
     if (modeSwitchDisabled) {
@@ -34,7 +50,8 @@ export function HeaderBar({
 
   return (
     <header className="sticky top-0 z-20 border-b border-kd-border bg-kd-surface/95 backdrop-blur-md">
-      <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-4 px-6 py-3.5">
+      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-6 py-3">
+        {/* Marka */}
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-kd-border bg-kd-primary-soft text-kd-primary">
             <FileKey2 className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
@@ -49,6 +66,7 @@ export function HeaderBar({
           </div>
         </div>
 
+        {/* Mod Seçimi */}
         <nav aria-label="İşlem modu seçimi" className="shrink-0">
           <div
             role="tablist"
@@ -65,14 +83,18 @@ export function HeaderBar({
               disabled={modeSwitchDisabled}
               onClick={() => onModeChange('encrypt')}
               onKeyDown={handleTabKeyDown}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
                 activeMode === 'encrypt'
                   ? 'bg-kd-surface text-kd-text shadow-xs ring-1 ring-kd-border'
                   : 'text-kd-text-muted hover:text-kd-text'
               } disabled:opacity-60`}
             >
-              <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              Belge Şifrele (A Kişisi)
+              <Lock
+                className="h-3.5 w-3.5 shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              Belge Şifrele (A)
             </button>
 
             <button
@@ -85,21 +107,75 @@ export function HeaderBar({
               disabled={modeSwitchDisabled}
               onClick={() => onModeChange('decrypt')}
               onKeyDown={handleTabKeyDown}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
                 activeMode === 'decrypt'
                   ? 'bg-kd-surface text-kd-text shadow-xs ring-1 ring-kd-border'
                   : 'text-kd-text-muted hover:text-kd-text'
               } disabled:opacity-60`}
             >
-              <Unlock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              Belge Çöz (B Kişisi)
+              <Unlock
+                className="h-3.5 w-3.5 shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              Belge Çöz (B)
             </button>
           </div>
         </nav>
 
-        <div className="flex shrink-0 items-center gap-2.5">
+        {/* Güvenlik Kontrolleri ve Tema */}
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={contentProtectionBusy}
+            aria-pressed={contentProtectionEnabled}
+            aria-label={
+              contentProtectionEnabled
+                ? 'Ekran görüntüsü ve ekran kaydı koruması aktif, kapatmak için tıklayın'
+                : 'Ekran görüntüsü ve ekran kaydı koruması kapalı, açmak için tıklayın'
+            }
+            title="Ekran görüntüsü ve ekran kaydı koruması (Windows DWM)"
+            onClick={onToggleContentProtection}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-control border px-2.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 disabled:opacity-55 ${
+              contentProtectionEnabled
+                ? 'border-kd-success/40 bg-kd-success-soft text-kd-success hover:border-kd-success/65'
+                : 'border-kd-border bg-kd-surface-subtle text-kd-text-muted hover:border-kd-border-strong hover:text-kd-text'
+            }`}
+          >
+            {contentProtectionEnabled ? (
+              <Shield
+                className="h-3.5 w-3.5 shrink-0"
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+            ) : (
+              <EyeOff
+                className="h-3.5 w-3.5 shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            )}
+            <span className="hidden sm:inline">Ekran Koruması</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={modeSwitchDisabled}
+            aria-label="Canlı kriptografi öz-testini aç"
+            title="Canlı Kriptografi Öz-Testi (6 Kalkan)"
+            onClick={onOpenSelfTest}
+            className="inline-flex h-9 items-center gap-1.5 rounded-control border border-kd-border bg-kd-surface-subtle px-2.5 text-xs font-semibold whitespace-nowrap text-kd-text transition-colors duration-150 hover:border-kd-primary/60 hover:bg-kd-elevated disabled:opacity-50"
+          >
+            <Activity
+              className="h-3.5 w-3.5 shrink-0 text-kd-primary"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span>Öz-Test</span>
+          </button>
+
           <span
-            className="inline-flex items-center gap-1.5 rounded-pill border border-kd-border bg-kd-success-soft px-3 py-1.5 text-xs font-medium whitespace-nowrap text-kd-success"
+            className="hidden items-center gap-1.5 rounded-pill border border-kd-border bg-kd-success-soft px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-kd-success lg:inline-flex"
             aria-label="Uygulama yüzde yüz çevrimdışı ve sunucusuz çalışıyor"
           >
             <ShieldCheck
@@ -107,7 +183,7 @@ export function HeaderBar({
               strokeWidth={1.75}
               aria-hidden="true"
             />
-            %100 Çevrimdışı / Sunucusuz
+            %100 Çevrimdışı
           </span>
 
           <ThemeToggle theme={theme} onToggle={onToggleTheme} />

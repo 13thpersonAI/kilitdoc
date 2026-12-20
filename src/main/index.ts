@@ -13,6 +13,7 @@ import {
   createElectronClipboardAdapter,
 } from './clipboardGuard.js';
 import { registerIpcHandlers } from './ipc.js';
+import { RateLimiter } from './rateLimiter.js';
 import {
   buildContentSecurityPolicy,
   isAllowedNavigationUrl,
@@ -21,13 +22,16 @@ import {
 } from './security.js';
 
 let mainWindow: BrowserWindow | null = null;
+let contentProtectionEnabled = true;
 const viewOnceManager = new ViewOnceKeyManager();
+const decryptRateLimiter = new RateLimiter();
 const clipboardGuard = new ClipboardGuard(
   createElectronClipboardAdapter(clipboard),
 );
 
 function cleanupSensitiveMemoryAndClipboard(): void {
   viewOnceManager.destroyAll();
+  decryptRateLimiter.clearAll();
   void clipboardGuard.clearNow();
 }
 
@@ -99,6 +103,8 @@ function createMainWindow(devOrigin: string | null): BrowserWindow {
     },
   });
 
+  window.setContentProtection(contentProtectionEnabled);
+
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   window.webContents.on('will-navigate', (event, targetUrl) => {
@@ -164,6 +170,17 @@ if (!hasSingleInstanceLock) {
       devOrigin,
       viewOnceManager,
       clipboardGuard,
+      rateLimiter: decryptRateLimiter,
+      contentProtection: {
+        getEnabled: () => contentProtectionEnabled,
+        setEnabled: (enabled: boolean) => {
+          contentProtectionEnabled = enabled;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.setContentProtection(enabled);
+          }
+          return contentProtectionEnabled;
+        },
+      },
       getMainWindow: () => mainWindow,
     });
     mainWindow = createMainWindow(devOrigin);

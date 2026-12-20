@@ -76,8 +76,9 @@ export const BLOCKED_EXECUTABLE_EXTENSIONS: ReadonlySet<string> = new Set([
 ]);
 
 export const MAX_DOCUMENT_SIZE_BYTES = 100 * 1024 * 1024; // 100 MiB
+export const MAX_KEYFILE_SIZE_BYTES = 64 * 1024 * 1024; // 64 MiB (2FA Keyfile üst sınırı)
 export const MAX_KDOC_CONTAINER_SIZE_BYTES =
-  MAX_DOCUMENT_SIZE_BYTES + 256 * 1024; // 100 MiB belge + başlık + üst veri + tag payı
+  MAX_DOCUMENT_SIZE_BYTES + 16 * 1024 * 1024; // 100 MiB belge + PADME dolgu + başlık + üst veri + kaskad etiket payı
 export const MAX_KDOC_HTML_SIZE_BYTES =
   Math.ceil((MAX_KDOC_CONTAINER_SIZE_BYTES * 4) / 3) + 2 * 1024 * 1024; // Base64 + gömülü HTML/JS payı
 
@@ -900,4 +901,17 @@ export async function inspectSelectableFile(
     mimeType,
     size: stats.size,
   };
+}
+
+/**
+ * 2. faktör anahtar dosyası (Keyfile) olarak kullanılacak herhangi bir düzenli dosyayı
+ * (boş olmayan, <= 64 MiB) güvenli biçimde belleğe okur.
+ * Dönen tampon çağıranca kullanım sonrası `zeroize` edilmelidir.
+ */
+export async function readKeyfileBytes(
+  filePath: string,
+  maxBytes: number = MAX_KEYFILE_SIZE_BYTES,
+): Promise<Buffer> {
+  const { buffer } = await readRegularFileWithinLimit(filePath, maxBytes);
+  return buffer;
 }

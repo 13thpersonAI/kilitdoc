@@ -7,6 +7,12 @@ export const IPC_CHANNELS = {
   CONFIRM_KEY_VIEWED: 'kilitdoc:confirm-key-viewed',
   CLEAR_CLIPBOARD: 'kilitdoc:clear-clipboard',
   PROGRESS: 'kilitdoc:progress',
+  SELECT_KEYFILE: 'kilitdoc:select-keyfile',
+  GENERATE_KEYFILE: 'kilitdoc:generate-keyfile',
+  INSPECT_KDOC: 'kilitdoc:inspect-kdoc',
+  RUN_SELF_TEST: 'kilitdoc:run-self-test',
+  SET_CONTENT_PROTECTION: 'kilitdoc:set-content-protection',
+  GET_CONTENT_PROTECTION: 'kilitdoc:get-content-protection',
 } as const;
 
 export type IpcChannelName = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -16,6 +22,10 @@ export type IpcAlphabetProfileId =
   | 'alphanumeric'
   | 'extended-safe'
   | 'full-symbol';
+
+export type IpcSecurityProfile = 'standard' | 'high' | 'paranoid';
+
+export type IpcCipherMode = 'aes-256-gcm' | 'cascade-aes-chacha';
 
 export type SelectFileMode = 'encrypt' | 'decrypt';
 
@@ -63,6 +73,10 @@ export interface EncryptFileRequest {
   readonly anonymousOutputName: boolean;
   readonly outputFormat?: EncryptOutputFormat;
   readonly operationId?: string;
+  readonly securityProfile?: IpcSecurityProfile;
+  readonly cipherMode?: IpcCipherMode;
+  readonly enablePadding?: boolean;
+  readonly keyfilePath?: string;
 }
 
 export type EncryptFileResult =
@@ -78,6 +92,10 @@ export type EncryptFileResult =
       readonly keyLength: number;
       readonly alphabetProfile: IpcAlphabetProfileId;
       readonly outputFormat: EncryptOutputFormat;
+      readonly securityProfile: IpcSecurityProfile;
+      readonly cipherMode: IpcCipherMode;
+      readonly isPadded: boolean;
+      readonly usedKeyfile: boolean;
       readonly outputPath: string;
       readonly outputFileName: string;
       readonly outputSize: number;
@@ -90,6 +108,7 @@ export interface DecryptFileRequest {
   readonly inputPath: string;
   readonly accessKey: string;
   readonly operationId?: string;
+  readonly keyfilePath?: string;
 }
 
 export type DecryptFileResult =
@@ -139,6 +158,68 @@ export interface OperationProgress {
   readonly percent: number;
 }
 
+export type SelectKeyfileResult =
+  | {
+      readonly canceled: true;
+    }
+  | {
+      readonly canceled: false;
+      readonly filePath: string;
+      readonly name: string;
+      readonly size: number;
+    };
+
+export type GenerateKeyfileResult =
+  | {
+      readonly canceled: true;
+    }
+  | {
+      readonly canceled: false;
+      readonly filePath: string;
+      readonly name: string;
+      readonly size: number;
+    };
+
+export interface InspectKdocRequest {
+  readonly inputPath: string;
+}
+
+export interface InspectKdocResult {
+  readonly version: 1 | 2;
+  readonly cipherMode: IpcCipherMode;
+  readonly securityProfile: IpcSecurityProfile | 'custom';
+  readonly memoryKiB: number;
+  readonly iterations: number;
+  readonly parallelism: number;
+  readonly requiresKeyfile: boolean;
+  readonly isPadded: boolean;
+  readonly totalSize: number;
+  readonly sourceFormat: 'kdoc' | 'kdoc-html';
+}
+
+export interface CryptoSelfTestItem {
+  readonly id: string;
+  readonly name: string;
+  readonly passed: boolean;
+  readonly durationMs: number;
+  readonly detail: string;
+}
+
+export interface CryptoSelfTestReport {
+  readonly passed: boolean;
+  readonly totalDurationMs: number;
+  readonly timestamp: string;
+  readonly checks: ReadonlyArray<CryptoSelfTestItem>;
+}
+
+export interface SetContentProtectionRequest {
+  readonly enabled: boolean;
+}
+
+export interface ContentProtectionState {
+  readonly enabled: boolean;
+}
+
 export interface KilitDocBridge {
   readonly getAppInfo: () => Promise<AppRuntimeInfo>;
   readonly selectFile: (request: SelectFileRequest) => Promise<SelectFileResult>;
@@ -153,4 +234,14 @@ export interface KilitDocBridge {
     listener: (progress: OperationProgress) => void,
   ) => () => void;
   readonly getFilePathForDrop: (file: File) => string;
+  readonly selectKeyfile: () => Promise<SelectKeyfileResult>;
+  readonly generateKeyfile: () => Promise<GenerateKeyfileResult>;
+  readonly inspectKdoc: (
+    request: InspectKdocRequest,
+  ) => Promise<InspectKdocResult>;
+  readonly runSelfTest: () => Promise<CryptoSelfTestReport>;
+  readonly setContentProtection: (
+    request: SetContentProtectionRequest,
+  ) => Promise<ContentProtectionState>;
+  readonly getContentProtection: () => Promise<ContentProtectionState>;
 }

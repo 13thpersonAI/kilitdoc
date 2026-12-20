@@ -35,33 +35,59 @@ export {
   ARGON2ID_DEFAULT_PARALLELISM,
   ARGON2ID_DERIVED_KEY_LENGTH,
   ARGON2ID_LIMITS,
+  ARGON2ID_PROFILES,
   ARGON2ID_SALT_LENGTH,
   DEFAULT_ARGON2ID_PARAMS,
+  KEYFILE_DEFAULT_BYTE_LENGTH,
+  KEYFILE_MAX_GEN_BYTE_LENGTH,
+  KEYFILE_MIN_GEN_BYTE_LENGTH,
+  combinePasswordWithKeyfile,
   deriveKeyArgon2id,
+  deriveSubkeysHkdfSha512,
+  generateKeyfileBytes,
   generateSalt,
+  resolveSecurityProfileFromParams,
   validateArgon2idParams,
   type Argon2idParams,
+  type SecurityProfile,
 } from './kdf.js';
+
+export {
+  PADME_MIN_FLOOR,
+  computePadmePaddedLength,
+  padPayloadBytes,
+  unpadPayloadBytes,
+} from './padding.js';
 
 export {
   AES_256_GCM_ALGORITHM,
   AES_256_KEY_LENGTH,
   AES_GCM_AUTH_TAG_LENGTH,
   AES_GCM_NONCE_LENGTH,
+  CHACHA20_AUTH_TAG_LENGTH,
+  CHACHA20_KEY_LENGTH,
+  CHACHA20_NONCE_LENGTH,
+  CHACHA20_POLY1305_ALGORITHM,
   SHA256_HEX_LENGTH,
   computeSha256,
   computeSha256Hex,
   constantTimeEqual,
   constantTimeSha256HexEqual,
   decryptAes256Gcm,
+  decryptCascadeAesChaCha,
   encryptAes256Gcm,
+  encryptCascadeAesChaCha,
   generateNonce,
   type AesGcmEncryptionResult,
+  type CascadeEncryptionResult,
 } from './cipher.js';
 
 export {
   KDOC_CIPHER_AES_256_GCM,
+  KDOC_CIPHER_CASCADE_AES_CHACHA,
   KDOC_DEFAULT_FLAGS,
+  KDOC_FLAG_KEYFILE,
+  KDOC_FLAG_PADDED,
   KDOC_HEADER_SIZE,
   KDOC_KDF_ARGON2ID,
   KDOC_MAGIC_ASCII,
@@ -69,17 +95,30 @@ export {
   KDOC_MAX_METADATA_BYTES,
   KDOC_MIN_CONTAINER_SIZE,
   KDOC_VERSION_1,
+  KDOC_VERSION_2,
   encodeKdocHeader,
+  inspectKdocContainer,
   openKdoc,
   parseKdocHeader,
   sealKdoc,
+  type KdocCipherMode,
+  type KdocContainerInspection,
   type KdocDocumentMetadata,
   type KdocDocumentMetadataInput,
   type KdocHeader,
+  type OpenKdocOptions,
   type OpenedKdocResult,
   type SealKdocOptions,
   type SealedKdocResult,
 } from './container.js';
+
+export {
+  runCryptoSelfTest,
+  type CryptoSelfTestCheck,
+  type CryptoSelfTestReport,
+} from './selfTest.js';
+
+export { generateQrMatrix, type QrMatrixResult } from './qrMatrix.js';
 
 export {
   VIEW_ONCE_DEFAULT_TTL_MS,
@@ -96,6 +135,7 @@ export {
   MAX_DOCUMENT_SIZE_BYTES,
   MAX_KDOC_CONTAINER_SIZE_BYTES,
   MAX_KDOC_HTML_SIZE_BYTES,
+  MAX_KEYFILE_SIZE_BYTES,
   SUPPORTED_DOCUMENT_EXTENSIONS,
   buildDefaultKdocFileName,
   generateAnonymousKdocFileName,
@@ -105,6 +145,7 @@ export {
   isKdocExtension,
   isKdocHtmlExtension,
   isSupportedDocumentExtension,
+  readKeyfileBytes,
   readValidatedDocumentFile,
   readValidatedKdocFile,
   resolveSafeOutputPath,

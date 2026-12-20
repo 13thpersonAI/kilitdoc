@@ -10,20 +10,31 @@ import {
   Eye,
   EyeOff,
   FileCheck2,
+  FileKey2,
+  FolderOpen,
   KeyRound,
+  Loader2,
   RotateCcw,
   ShieldCheck,
   Unlock,
+  X,
 } from 'lucide-react';
-import type { OperationProgress } from '../../shared/ipc-types';
+import type {
+  InspectKdocResult,
+  IpcCipherMode,
+  OperationProgress,
+} from '../../shared/ipc-types';
 import {
   createOperationId,
   formatBytes,
   formatFingerprintShort,
+  formatKdocInspectionBadges,
   KEY_MIN_LENGTH,
   mapErrorToUserMessage,
   sanitizePastedKey,
+  type SecurityBadgeTone,
   type SelectedFileSummary,
+  type SelectedKeyfileSummary,
 } from '../utils/uiHelpers';
 import { FileDropzone } from './FileDropzone';
 import { ProgressPanel } from './ProgressPanel';
@@ -42,6 +53,7 @@ interface CompletedDecryptionSummary {
   readonly ext: string;
   readonly sha256: string;
   readonly createdAt: string;
+  readonly cipherMode: IpcCipherMode;
 }
 
 const DECRYPT_STEPS: readonly [StepItem, StepItem, StepItem] = [
@@ -50,10 +62,31 @@ const DECRYPT_STEPS: readonly [StepItem, StepItem, StepItem] = [
   { number: 3, label: 'Sonuç' },
 ];
 
+function getBadgeToneClasses(tone: SecurityBadgeTone): string {
+  switch (tone) {
+    case 'primary':
+      return 'border-kd-primary/35 bg-kd-primary-soft text-kd-primary';
+    case 'success':
+      return 'border-kd-success/35 bg-kd-success-soft text-kd-success';
+    case 'warning':
+      return 'border-kd-warning/40 bg-kd-warning-soft text-kd-warning';
+    default:
+      return 'border-kd-border bg-kd-surface text-kd-text-muted';
+  }
+}
+
 export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
   const [selectedFile, setSelectedFile] = useState<SelectedFileSummary | null>(
     null,
   );
+  const [inspectedInfo, setInspectedInfo] = useState<InspectKdocResult | null>(
+    null,
+  );
+  const [isInspecting, setIsInspecting] = useState<boolean>(false);
+  const [selectedKeyfile, setSelectedKeyfile] =
+    useState<SelectedKeyfileSummary | null>(null);
+  const [isSelectingKeyfile, setIsSelectingKeyfile] = useState<boolean>(false);
+
   const [accessKey, setAccessKey] = useState<string>('');
   const [showKey, setShowKey] = useState<boolean>(false);
   const [autoCleanSeparators, setAutoCleanSeparators] =
@@ -69,16 +102,18 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
   } | null>(null);
 
   const activeOperationIdRef = useRef<string | null>(null);
+  const inspectRequestIdRef = useRef<number>(0);
   const keyInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     onNavigationLockChange(isDecrypting);
   }, [isDecrypting, onNavigationLockChange]);
 
-  // Mod değişiminde veya unmount anında hassas anahtar ve kilit durumunu sıfırla
+  // Mod değişiminde veya unmount anında hassas anahtar, keyfile ve kilit durumunu sıfırla
   useEffect(() => {
     return () => {
       activeOperationIdRef.current = null;
+      inspectRequestIdRef.current += 1;
       onNavigationLockChange(false);
     };
   }, [onNavigationLockChange]);
@@ -109,21 +144,92 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
 
   const effectiveKey = sanitizePastedKey(accessKey, autoCleanSeparators);
   const isKeyLengthValid = effectiveKey.length >= KEY_MIN_LENGTH;
+  const requiresKeyfile = inspectedInfo?.requiresKeyfile === true;
+  const isMissingRequiredKeyfile = requiresKeyfile && selectedKeyfile === null;
+
+  const inspectSelectedFile = async (
+    file: SelectedFileSummary,
+  ): Promise<void> => {
+    const bridge = window.kilitdoc;
+    if (!bridge) {
+      return;
+    }
+
+    const requestId = inspectRequestIdRef.current + 1;
+    inspectRequestIdRef.current = requestId;
+    setIsInspecting(true);
+    setInspectedInfo(null);
+
+    try {
+      const info = await bridge.inspectKdoc({ inputPath: file.filePath });
+      if (inspectRequestIdRef.current === requestId) {
+        setInspectedInfo(info);
+      }
+    } catch (error: unknown) {
+      if (inspectRequestIdRef.current === requestId) {
+        const mapped = mapErrorToUserMessage(error, 'decrypt');
+        setErrorState({ title: mapped.title, message: mapped.message });
+      }
+    } finally {
+      if (inspectRequestIdRef.current === requestId) {
+        setIsInspecting(false);
+      }
+    }
+  };
 
   const handleFileSelected = (file: SelectedFileSummary): void => {
     setErrorState(null);
     setCompletedSummary(null);
+    setSelectedKeyfile(null);
     setSelectedFile(file);
+    void inspectSelectedFile(file);
     window.setTimeout(() => {
       keyInputRef.current?.focus();
     }, 0);
   };
 
   const handleFileCleared = (): void => {
+    inspectRequestIdRef.current += 1;
     setErrorState(null);
     setSelectedFile(null);
+    setInspectedInfo(null);
+    setIsInspecting(false);
+    setSelectedKeyfile(null);
     setAccessKey('');
     setShowKey(false);
+  };
+
+  const handleSelectKeyfile = async (): Promise<void> => {
+    if (isDecrypting || isSelectingKeyfile) {
+      return;
+    }
+    const bridge = window.kilitdoc;
+    if (!bridge) {
+      setErrorState({
+        title: 'Masaüstü köprüsü hazır değil',
+        message:
+          'Anahtar dosyası seçimi yalnızca KilitDoc Electron masaüstü uygulamasında çalışır.',
+      });
+      return;
+    }
+
+    setErrorState(null);
+    setIsSelectingKeyfile(true);
+    try {
+      const result = await bridge.selectKeyfile();
+      if (!result.canceled) {
+        setSelectedKeyfile({
+          filePath: result.filePath,
+          name: result.name,
+          size: result.size,
+        });
+      }
+    } catch (error: unknown) {
+      const mapped = mapErrorToUserMessage(error, 'general');
+      setErrorState({ title: mapped.title, message: mapped.message });
+    } finally {
+      setIsSelectingKeyfile(false);
+    }
   };
 
   const handleKeyPaste = (event: ClipboardEvent<HTMLInputElement>): void => {
@@ -142,7 +248,16 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
   ): Promise<void> => {
     event.preventDefault();
 
-    if (!selectedFile || isDecrypting) {
+    if (!selectedFile || isDecrypting || isInspecting) {
+      return;
+    }
+
+    if (isMissingRequiredKeyfile) {
+      setErrorState({
+        title: '2. Faktör Anahtar Dosyası (Keyfile) Gerekli',
+        message:
+          'Bu belge 2. Faktör Anahtar Dosyası (Keyfile) ile korunuyor. Lütfen çözme işlemine geçmeden önce ilgili anahtar dosyasını seçin.',
+      });
       return;
     }
 
@@ -177,11 +292,15 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
       percent: 15,
     });
 
+    const detectedCipherMode: IpcCipherMode =
+      inspectedInfo?.cipherMode ?? 'aes-256-gcm';
+
     try {
       const result = await bridge.decryptFile({
         inputPath: selectedFile.filePath,
         accessKey: effectiveKey,
         operationId,
+        ...(selectedKeyfile ? { keyfilePath: selectedKeyfile.filePath } : {}),
       });
 
       if (result.canceled) {
@@ -190,9 +309,10 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
         return;
       }
 
-      // Başarı anında giriş alanındaki anahtarı anında temizle
+      // Başarı anında giriş alanındaki anahtarı ve keyfile seçimini anında temizle
       setAccessKey('');
       setShowKey(false);
+      setSelectedKeyfile(null);
       setProgress(null);
       setCompletedSummary({
         outputPath: result.outputPath,
@@ -202,6 +322,7 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
         ext: result.ext,
         sha256: result.sha256,
         createdAt: result.createdAt,
+        cipherMode: detectedCipherMode,
       });
     } catch (error: unknown) {
       const mapped = mapErrorToUserMessage(error, 'decrypt');
@@ -220,7 +341,11 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
   };
 
   const handleResetFlow = (): void => {
+    inspectRequestIdRef.current += 1;
     setSelectedFile(null);
+    setInspectedInfo(null);
+    setIsInspecting(false);
+    setSelectedKeyfile(null);
     setAccessKey('');
     setShowKey(false);
     setCompletedSummary(null);
@@ -234,6 +359,10 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
       : selectedFile !== null
         ? 2
         : 1;
+
+  const inspectionBadges = inspectedInfo
+    ? formatKdocInspectionBadges(inspectedInfo)
+    : [];
 
   return (
     <section
@@ -303,7 +432,9 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
                     strokeWidth={2}
                     aria-hidden="true"
                   />
-                  AES-256-GCM + SHA-256 Geçti
+                  {completedSummary.cipherMode === 'cascade-aes-chacha'
+                    ? 'Çift Kaskad + SHA-256 Geçti'
+                    : 'AES-256-GCM + SHA-256 Geçti'}
                 </span>
               </div>
               <p className="mt-1 text-xs leading-relaxed text-kd-text-muted">
@@ -376,16 +507,53 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
         </div>
       ) : (
         <div className="space-y-4">
-          <FileDropzone
-            mode="decrypt"
-            selectedFile={selectedFile}
-            disabled={isDecrypting}
-            onFileSelected={handleFileSelected}
-            onFileCleared={handleFileCleared}
-            onValidationError={(title, message) =>
-              setErrorState({ title, message })
-            }
-          />
+          <div className="space-y-2.5">
+            <FileDropzone
+              mode="decrypt"
+              selectedFile={selectedFile}
+              disabled={isDecrypting}
+              onFileSelected={handleFileSelected}
+              onFileCleared={handleFileCleared}
+              onValidationError={(title, message) =>
+                setErrorState({ title, message })
+              }
+            />
+
+            {/* Kapsayıcı Güvenlik Rozetleri Şeridi (inspectKdoc) */}
+            {selectedFile && (isInspecting || inspectionBadges.length > 0) ? (
+              <div
+                aria-label="Kapsayıcı güvenlik parametreleri"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-kd-border bg-kd-surface-subtle/70 px-4 py-2.5"
+              >
+                {isInspecting ? (
+                  <span className="inline-flex items-center gap-2 text-xs text-kd-text-muted">
+                    <Loader2
+                      className="h-3.5 w-3.5 animate-spin text-kd-primary"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                    Kapsayıcı güvenlik başlığı inceleniyor…
+                  </span>
+                ) : (
+                  <>
+                    <span className="text-[11px] font-semibold text-kd-text-muted">
+                      Kapsayıcı Güvenlik Profili
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {inspectionBadges.map((badge) => (
+                        <span
+                          key={badge.id}
+                          className={`inline-flex items-center rounded-pill border px-2.5 py-0.5 font-mono text-[11px] font-semibold ${getBadgeToneClasses(badge.tone)}`}
+                        >
+                          {badge.label}
+                        </span>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : null}
+          </div>
 
           <form
             onSubmit={(event) => {
@@ -393,6 +561,98 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
             }}
             className="space-y-4 rounded-control border border-kd-border bg-kd-surface-subtle/50 p-5"
           >
+            {/* 2. Faktör Anahtar Dosyası (Keyfile) Zorunlu Kartı */}
+            {requiresKeyfile ? (
+              <div
+                role="region"
+                aria-label="2. Faktör Anahtar Dosyası seçimi"
+                className={`space-y-3 rounded-control border p-4 ${
+                  selectedKeyfile
+                    ? 'border-kd-success/40 bg-kd-success-soft/45'
+                    : 'border-kd-warning/45 bg-kd-warning-soft/65'
+                }`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <FileKey2
+                      className={`mt-0.5 h-4 w-4 shrink-0 ${
+                        selectedKeyfile ? 'text-kd-success' : 'text-kd-warning'
+                      }`}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <h3 className="text-xs font-semibold text-kd-text">
+                        2. Faktör Anahtar Dosyası (Keyfile) Seç
+                      </h3>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-kd-text-muted">
+                        Bu kapsayıcı 2FA Keyfile koruması içeriyor. Çözme
+                        işlemini başlatmak için şifrelemede kullanılan Keyfile
+                        dosyasını seçin.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isDecrypting || isSelectingKeyfile}
+                    onClick={() => {
+                      void handleSelectKeyfile();
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-kd-border-strong bg-kd-surface px-3 py-1.5 text-xs font-semibold text-kd-text transition-colors duration-150 hover:border-kd-primary hover:bg-kd-elevated disabled:opacity-50"
+                  >
+                    <FolderOpen
+                      className="h-3.5 w-3.5 text-kd-primary"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    {isSelectingKeyfile
+                      ? 'Seçiliyor…'
+                      : selectedKeyfile
+                        ? 'Keyfile Değiştir'
+                        : 'Keyfile Seç'}
+                  </button>
+                </div>
+
+                {selectedKeyfile ? (
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-kd-success/35 bg-kd-surface px-3 py-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <CheckCircle2
+                        className="h-4 w-4 shrink-0 text-kd-success"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate font-mono text-xs font-semibold text-kd-text">
+                        {selectedKeyfile.name}
+                      </span>
+                      <span className="shrink-0 rounded-pill border border-kd-border bg-kd-surface-subtle px-2 py-0.5 font-mono text-[11px] text-kd-text-muted tabular-nums">
+                        {formatBytes(selectedKeyfile.size)}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isDecrypting}
+                      onClick={() => setSelectedKeyfile(null)}
+                      aria-label="Seçili Keyfile dosyasını kaldır"
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-kd-border bg-kd-surface-subtle text-kd-text-muted transition-colors duration-150 hover:border-kd-danger/45 hover:bg-kd-danger-soft hover:text-kd-danger disabled:opacity-50"
+                    >
+                      <X
+                        className="h-3.5 w-3.5"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-xs font-medium text-kd-warning">
+                    Çözme butonunu etkinleştirmek için lütfen ilgili 2. Faktör
+                    Anahtar Dosyasını seçin.
+                  </p>
+                )}
+              </div>
+            ) : null}
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="kd-decrypt-key-input"
@@ -501,14 +761,19 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <p className="text-xs text-kd-text-muted">
-                Doğrulama tamamen çevrimdışı yapılır; anahtar hiçbir yere
-                kaydedilmez.
+                {isMissingRequiredKeyfile
+                  ? 'Devam etmek için önce 2. Faktör Anahtar Dosyasını (Keyfile) seçin.'
+                  : 'Doğrulama tamamen çevrimdışı yapılır; anahtar hiçbir yere kaydedilmez.'}
               </p>
 
               <button
                 type="submit"
                 disabled={
-                  selectedFile === null || !isKeyLengthValid || isDecrypting
+                  selectedFile === null ||
+                  !isKeyLengthValid ||
+                  isMissingRequiredKeyfile ||
+                  isInspecting ||
+                  isDecrypting
                 }
                 className="inline-flex items-center justify-center gap-2 rounded-control bg-kd-primary px-5 py-2.5 text-sm font-semibold text-kd-primary-fg shadow-xs transition-colors duration-150 hover:bg-kd-primary-hover active:scale-[0.99] disabled:opacity-45"
               >

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
   BrowserWindow,
@@ -9,22 +10,28 @@ import type {
 import {
   buildDefaultKdocFileName,
   generateAccessKey,
+  generateKeyfileBytes,
   getAlphabetProfile,
+  inspectKdocContainer,
   inspectSelectableFile,
   isKilitDocError,
   KDOC_EXTENSION,
   KDOC_HTML_EXTENSION,
   KilitDocError,
+  MAX_KEYFILE_SIZE_BYTES,
   openKdoc,
   packageToOfflineHtml,
+  readKeyfileBytes,
   readValidatedDocumentFile,
   readValidatedKdocFile,
   resolveSafeOutputPath,
+  runCryptoSelfTest,
   sanitizeOutputFileName,
   sealKdoc,
   stringToSensitiveBuffer,
   SUPPORTED_DOCUMENT_EXTENSIONS,
   validateDocumentExtension,
+  validateFileSize,
   validateKdocExtension,
   validateKeyLength,
   ViewOnceKeyManager,
@@ -39,32 +46,48 @@ import {
   type ClearClipboardResult,
   type ConfirmKeyViewedRequest,
   type ConfirmKeyViewedResult,
+  type ContentProtectionState,
   type CopyKeyRequest,
   type CopyKeyResult,
+  type CryptoSelfTestReport,
   type DecryptFileRequest,
   type DecryptFileResult,
   type EncryptFileRequest,
   type EncryptFileResult,
   type EncryptOutputFormat,
+  type GenerateKeyfileResult,
+  type InspectKdocRequest,
+  type InspectKdocResult,
+  type IpcCipherMode,
+  type IpcSecurityProfile,
   type OperationProgress,
   type OperationStage,
   type SelectFileMode,
   type SelectFileRequest,
   type SelectFileResult,
+  type SelectKeyfileResult,
+  type SetContentProtectionRequest,
 } from '../shared/ipc-types.js';
 import {
   ClipboardGuard,
   validateAutoClearSeconds,
 } from './clipboardGuard.js';
+import { RateLimiter } from './rateLimiter.js';
 import { isTrustedSenderUrl } from './security.js';
 
 const MAX_FILE_PATH_LENGTH = 4096;
 const MAX_ACCESS_KEY_INPUT_LENGTH = 256;
+const GENERATED_KEYFILE_BYTE_LENGTH = 64;
 const SESSION_ID_REGEX = /^[0-9a-f]{32}$/;
 const OPERATION_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 
 export interface IpcAppInfoProvider {
   getVersion(): string;
+}
+
+export interface ContentProtectionController {
+  getEnabled(): boolean;
+  setEnabled(enabled: boolean): boolean;
 }
 
 export interface RegisterIpcHandlersDeps {
@@ -75,6 +98,8 @@ export interface RegisterIpcHandlersDeps {
   readonly viewOnceManager: ViewOnceKeyManager;
   readonly clipboardGuard: ClipboardGuard;
   readonly getMainWindow?: () => BrowserWindow | null;
+  readonly rateLimiter?: RateLimiter;
+  readonly contentProtection?: ContentProtectionController;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -109,11 +134,57 @@ function validateRawFilePath(raw: unknown): string {
   return raw;
 }
 
+function validateOptionalFilePath(raw: unknown): string | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  return validateRawFilePath(raw);
+}
+
 function validateSessionId(raw: unknown): string {
   if (typeof raw !== 'string' || !SESSION_ID_REGEX.test(raw)) {
     throw new KilitDocError(
       'INVALID_IPC_PAYLOAD',
       'Geçersiz tek seferlik anahtar oturum kimliği.',
+    );
+  }
+  return raw;
+}
+
+function validateOptionalSecurityProfile(raw: unknown): IpcSecurityProfile {
+  if (raw === undefined) {
+    return 'standard';
+  }
+  if (raw !== 'standard' && raw !== 'high' && raw !== 'paranoid') {
+    throw new KilitDocError(
+      'INVALID_IPC_PAYLOAD',
+      'Güvenlik profili yalnızca "standard", "high" veya "paranoid" olabilir.',
+    );
+  }
+  return raw;
+}
+
+function validateOptionalCipherMode(raw: unknown): IpcCipherMode {
+  if (raw === undefined) {
+    return 'aes-256-gcm';
+  }
+  if (raw !== 'aes-256-gcm' && raw !== 'cascade-aes-chacha') {
+    throw new KilitDocError(
+      'INVALID_IPC_PAYLOAD',
+      'Şifreleme modu yalnızca "aes-256-gcm" veya "cascade-aes-chacha" olabilir.',
+    );
+  }
+  return raw;
+}
+
+function validateOptionalEnablePadding(raw: unknown): boolean {
+  if (raw === undefined) {
+    return false;
+  }
+  if (typeof raw !== 'boolean') {
+    throw new KilitDocError(
+      'INVALID_IPC_PAYLOAD',
+      'PADME boyut gizleme seçeneği mantıksal (boolean) değer olmalıdır.',
     );
   }
   return raw;
@@ -143,7 +214,8 @@ export function validateSelectFileRequest(raw: unknown): SelectFileRequest {
 
 /**
  * `kilitdoc:encrypt-file` girdi şeması doğrulayıcısı.
- * Uzunluk politikası, alfabe profili ve izinli belge uzantısı ana süreçte zorunlu doğrulanır.
+ * Uzunluk politikası, alfabe profili, v2.0 güvenlik seçenekleri ve izinli belge uzantısı
+ * ana süreçte zorunlu doğrulanır.
  */
 export function validateEncryptFileRequest(raw: unknown): EncryptFileRequest {
   if (!isPlainObject(raw)) {
@@ -194,17 +266,24 @@ export function validateEncryptFileRequest(raw: unknown): EncryptFileRequest {
     outputFormat = rawOutputFormat;
   }
 
+  const securityProfile = validateOptionalSecurityProfile(
+    raw['securityProfile'],
+  );
+  const cipherMode = validateOptionalCipherMode(raw['cipherMode']);
+  const enablePadding = validateOptionalEnablePadding(raw['enablePadding']);
+  const keyfilePath = validateOptionalFilePath(raw['keyfilePath']);
   const operationId = validateOptionalOperationId(raw['operationId']);
 
-  if (operationId !== undefined) {
-    return {
-      inputPath,
-      keyLength,
-      alphabetProfile: profile.id,
-      anonymousOutputName,
-      outputFormat,
-      operationId,
-    };
+  if (
+    outputFormat === 'kdoc-html' &&
+    (cipherMode === 'cascade-aes-chacha' ||
+      enablePadding ||
+      keyfilePath !== undefined)
+  ) {
+    throw new KilitDocError(
+      'INVALID_IPC_PAYLOAD',
+      '.kdoc.html sıfır-kurulum paketi yalnızca Standart AES-256-GCM modunu destekler (Argon2id güvenlik profilleri desteklenir); Çift Kaskad, Keyfile veya PADME için .kdoc seçiniz.',
+    );
   }
 
   return {
@@ -213,6 +292,11 @@ export function validateEncryptFileRequest(raw: unknown): EncryptFileRequest {
     alphabetProfile: profile.id,
     anonymousOutputName,
     outputFormat,
+    securityProfile,
+    cipherMode,
+    enablePadding,
+    ...(operationId !== undefined ? { operationId } : {}),
+    ...(keyfilePath !== undefined ? { keyfilePath } : {}),
   };
 }
 
@@ -243,18 +327,13 @@ export function validateDecryptFileRequest(raw: unknown): DecryptFileRequest {
   }
 
   const operationId = validateOptionalOperationId(raw['operationId']);
-
-  if (operationId !== undefined) {
-    return {
-      inputPath,
-      accessKey,
-      operationId,
-    };
-  }
+  const keyfilePath = validateOptionalFilePath(raw['keyfilePath']);
 
   return {
     inputPath,
     accessKey,
+    ...(operationId !== undefined ? { operationId } : {}),
+    ...(keyfilePath !== undefined ? { keyfilePath } : {}),
   };
 }
 
@@ -304,6 +383,46 @@ export function validateConfirmKeyViewedRequest(
 }
 
 /**
+ * `kilitdoc:inspect-kdoc` girdi şeması doğrulayıcısı.
+ */
+export function validateInspectKdocRequest(raw: unknown): InspectKdocRequest {
+  if (!isPlainObject(raw)) {
+    throw new KilitDocError(
+      'INVALID_IPC_PAYLOAD',
+      'Kapsayıcı inceleme isteği geçersiz.',
+    );
+  }
+
+  const inputPath = validateRawFilePath(raw['inputPath']);
+  validateKdocExtension(inputPath);
+  return { inputPath };
+}
+
+/**
+ * `kilitdoc:set-content-protection` girdi şeması doğrulayıcısı.
+ */
+export function validateSetContentProtectionRequest(
+  raw: unknown,
+): SetContentProtectionRequest {
+  if (!isPlainObject(raw)) {
+    throw new KilitDocError(
+      'INVALID_IPC_PAYLOAD',
+      'Ekran koruması ayar isteği geçersiz.',
+    );
+  }
+
+  const enabled = raw['enabled'];
+  if (typeof enabled !== 'boolean') {
+    throw new KilitDocError(
+      'INVALID_IPC_PAYLOAD',
+      'Ekran koruması değeri mantıksal (boolean) olmalıdır.',
+    );
+  }
+
+  return { enabled };
+}
+
+/**
  * IPC gönderici çerçevesinin güvenilir yerel kaynak (`file://` veya geliştirme loopback)
  * olduğunu doğrular.
  */
@@ -334,6 +453,11 @@ export function formatSafeIpcError(
   context: 'general' | 'decrypt' = 'general',
 ): Error {
   if (isKilitDocError(error)) {
+    if (error.code === 'KEYFILE_REQUIRED') {
+      return new Error(
+        '[KEYFILE_REQUIRED] Bu belge 2. Faktör Anahtar Dosyası (Keyfile) gerektiriyor. Lütfen ilgili anahtar dosyasını seçin.',
+      );
+    }
     if (context === 'decrypt' && DECRYPT_ORACLE_SAFE_CODES.has(error.code)) {
       return new Error(
         '[AUTH_FAILED] Anahtar hatalı veya dosya bütünlüğü bozulmuş. Lütfen tek seferlik anahtarı ve .kdoc dosyasını kontrol edin.',
@@ -403,6 +527,23 @@ function ensureOutputExtensionOnPath(
   return resolveSafeOutputPath(dir, finalName);
 }
 
+function createDefaultContentProtectionController(
+  getMainWindow?: () => BrowserWindow | null,
+): ContentProtectionController {
+  let enabled = true;
+  return {
+    getEnabled: (): boolean => enabled,
+    setEnabled: (nextEnabled: boolean): boolean => {
+      enabled = nextEnabled;
+      const win = getMainWindow?.();
+      if (win && !win.isDestroyed()) {
+        win.setContentProtection(nextEnabled);
+      }
+      return enabled;
+    },
+  };
+}
+
 const ALL_INVOKE_CHANNELS = [
   IPC_CHANNELS.APP_GET_INFO,
   IPC_CHANNELS.SELECT_FILE,
@@ -411,6 +552,12 @@ const ALL_INVOKE_CHANNELS = [
   IPC_CHANNELS.COPY_KEY,
   IPC_CHANNELS.CONFIRM_KEY_VIEWED,
   IPC_CHANNELS.CLEAR_CLIPBOARD,
+  IPC_CHANNELS.SELECT_KEYFILE,
+  IPC_CHANNELS.GENERATE_KEYFILE,
+  IPC_CHANNELS.INSPECT_KDOC,
+  IPC_CHANNELS.RUN_SELF_TEST,
+  IPC_CHANNELS.SET_CONTENT_PROTECTION,
+  IPC_CHANNELS.GET_CONTENT_PROTECTION,
 ] as const;
 
 /**
@@ -426,6 +573,10 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
     clipboardGuard,
     getMainWindow,
   } = deps;
+  const rateLimiter = deps.rateLimiter ?? new RateLimiter();
+  const contentProtection =
+    deps.contentProtection ??
+    createDefaultContentProtectionController(getMainWindow);
 
   for (const channel of ALL_INVOKE_CHANNELS) {
     ipcMain.removeHandler(channel);
@@ -502,6 +653,196 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
   );
 
   ipcMain.handle(
+    IPC_CHANNELS.SELECT_KEYFILE,
+    async (event: IpcMainInvokeEvent): Promise<SelectKeyfileResult> => {
+      try {
+        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+
+        const ownerWindow = getMainWindow?.() ?? undefined;
+        const dialogOptions = {
+          title: '2. Faktör Anahtar Dosyası (Keyfile) Seçin',
+          properties: ['openFile'] as Array<'openFile'>,
+          filters: [
+            { name: 'KilitDoc Anahtar Dosyası (.kkey)', extensions: ['kkey'] },
+            { name: 'Tüm Dosyalar', extensions: ['*'] },
+          ],
+        };
+
+        const openResult = ownerWindow
+          ? await dialog.showOpenDialog(ownerWindow, dialogOptions)
+          : await dialog.showOpenDialog(dialogOptions);
+
+        const selectedPath = openResult.filePaths[0];
+        if (openResult.canceled || !selectedPath) {
+          return { canceled: true };
+        }
+
+        const validatedPath = validateRawFilePath(selectedPath);
+        const resolvedPath = path.resolve(validatedPath);
+
+        let stats: Awaited<ReturnType<typeof fs.stat>>;
+        try {
+          stats = await fs.stat(resolvedPath);
+        } catch {
+          throw new KilitDocError(
+            'FILE_IO_ERROR',
+            'Seçilen anahtar dosyası okunamadı veya bulunamadı.',
+          );
+        }
+
+        if (!stats.isFile()) {
+          throw new KilitDocError(
+            'INVALID_FILE_PATH',
+            'Seçilen anahtar dosyası düzenli bir dosya değil.',
+          );
+        }
+
+        validateFileSize(stats.size, MAX_KEYFILE_SIZE_BYTES);
+
+        return {
+          canceled: false,
+          filePath: resolvedPath,
+          name: path.basename(resolvedPath),
+          size: stats.size,
+        };
+      } catch (error: unknown) {
+        throw formatSafeIpcError(error, 'general');
+      }
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.GENERATE_KEYFILE,
+    async (event: IpcMainInvokeEvent): Promise<GenerateKeyfileResult> => {
+      let keyfileBuffer: Buffer | null = null;
+      try {
+        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+
+        const ownerWindow = getMainWindow?.() ?? undefined;
+        const saveOptions = {
+          title: 'Yeni 2. Faktör Anahtar Dosyası (.kkey) Oluştur',
+          defaultPath: 'kilitdoc-anahtar.kkey',
+          filters: [
+            { name: 'KilitDoc Anahtar Dosyası (.kkey)', extensions: ['kkey'] },
+            { name: 'Tüm Dosyalar', extensions: ['*'] },
+          ],
+        };
+
+        const saveResult = ownerWindow
+          ? await dialog.showSaveDialog(ownerWindow, saveOptions)
+          : await dialog.showSaveDialog(saveOptions);
+
+        if (saveResult.canceled || !saveResult.filePath) {
+          return { canceled: true };
+        }
+
+        const validatedSavePath = validateRawFilePath(saveResult.filePath);
+        const targetDir = path.dirname(validatedSavePath);
+        const sanitizedName = sanitizeOutputFileName(
+          path.basename(validatedSavePath),
+          'kilitdoc-anahtar',
+          '.kkey',
+        );
+        const safeOutputPath = resolveSafeOutputPath(targetDir, sanitizedName);
+
+        keyfileBuffer = generateKeyfileBytes(GENERATED_KEYFILE_BYTE_LENGTH);
+        const byteLength = keyfileBuffer.byteLength;
+        await writeFileAtomic(safeOutputPath, keyfileBuffer);
+
+        return {
+          canceled: false,
+          filePath: safeOutputPath,
+          name: path.basename(safeOutputPath),
+          size: byteLength,
+        };
+      } catch (error: unknown) {
+        throw formatSafeIpcError(error, 'general');
+      } finally {
+        zeroize(keyfileBuffer);
+      }
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.INSPECT_KDOC,
+    async (
+      event: IpcMainInvokeEvent,
+      rawRequest: unknown,
+    ): Promise<InspectKdocResult> => {
+      let kdocBuffer: Buffer | null = null;
+      try {
+        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        const request = validateInspectKdocRequest(rawRequest);
+        const kdocFile = await readValidatedKdocFile(request.inputPath);
+        kdocBuffer = kdocFile.buffer;
+
+        const inspection = inspectKdocContainer(kdocFile.buffer);
+        const version: 1 | 2 = inspection.version === 2 ? 2 : 1;
+        const sourceFormat: 'kdoc' | 'kdoc-html' =
+          kdocFile.ext === KDOC_HTML_EXTENSION ? 'kdoc-html' : 'kdoc';
+
+        return {
+          version,
+          cipherMode: inspection.cipherMode,
+          securityProfile: inspection.securityProfile,
+          memoryKiB: inspection.memoryKiB,
+          iterations: inspection.iterations,
+          parallelism: inspection.parallelism,
+          requiresKeyfile: inspection.requiresKeyfile,
+          isPadded: inspection.isPadded,
+          totalSize: inspection.totalSize,
+          sourceFormat,
+        };
+      } catch (error: unknown) {
+        throw formatSafeIpcError(error, 'general');
+      } finally {
+        zeroize(kdocBuffer);
+      }
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.RUN_SELF_TEST,
+    async (event: IpcMainInvokeEvent): Promise<CryptoSelfTestReport> => {
+      try {
+        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        return await runCryptoSelfTest();
+      } catch (error: unknown) {
+        throw formatSafeIpcError(error, 'general');
+      }
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.SET_CONTENT_PROTECTION,
+    (
+      event: IpcMainInvokeEvent,
+      rawRequest: unknown,
+    ): ContentProtectionState => {
+      try {
+        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        const request = validateSetContentProtectionRequest(rawRequest);
+        const enabled = contentProtection.setEnabled(request.enabled);
+        return { enabled };
+      } catch (error: unknown) {
+        throw formatSafeIpcError(error, 'general');
+      }
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.GET_CONTENT_PROTECTION,
+    (event: IpcMainInvokeEvent): ContentProtectionState => {
+      try {
+        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        return { enabled: contentProtection.getEnabled() };
+      } catch (error: unknown) {
+        throw formatSafeIpcError(error, 'general');
+      }
+    },
+  );
+
+  ipcMain.handle(
     IPC_CHANNELS.ENCRYPT_FILE,
     async (
       event: IpcMainInvokeEvent,
@@ -509,6 +850,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
     ): Promise<EncryptFileResult> => {
       let documentBuffer: Buffer | null = null;
       let keyBuffer: Buffer | null = null;
+      let keyfileBuffer: Buffer | null = null;
       let keyOwnedByManager = false;
 
       try {
@@ -516,10 +858,19 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         const request = validateEncryptFileRequest(rawRequest);
         const operationId =
           request.operationId ?? crypto.randomBytes(8).toString('hex');
+        const securityProfile: IpcSecurityProfile =
+          request.securityProfile ?? 'standard';
+        const cipherMode: IpcCipherMode = request.cipherMode ?? 'aes-256-gcm';
+        const enablePadding = request.enablePadding === true;
+        const usedKeyfile = request.keyfilePath !== undefined;
 
         emitProgressSafe(event, operationId, 'encrypt', 'reading', 10);
         const document = await readValidatedDocumentFile(request.inputPath);
         documentBuffer = document.buffer;
+
+        if (request.keyfilePath !== undefined) {
+          keyfileBuffer = await readKeyfileBytes(request.keyfilePath);
+        }
 
         const outputFormat: EncryptOutputFormat = request.outputFormat ?? 'kdoc';
         const suggestedFileName = buildDefaultKdocFileName(
@@ -584,6 +935,12 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
             mimeType: document.mimeType,
           },
           keyBuffer,
+          {
+            securityProfile,
+            cipherMode,
+            enablePadding,
+            ...(keyfileBuffer !== null ? { keyfileBytes: keyfileBuffer } : {}),
+          },
         );
 
         emitProgressSafe(event, operationId, 'encrypt', 'encrypting', 70);
@@ -627,6 +984,10 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
           keyLength: generated.length,
           alphabetProfile: generated.profile,
           outputFormat,
+          securityProfile,
+          cipherMode,
+          isPadded: enablePadding,
+          usedKeyfile,
           outputPath,
           outputFileName: path.basename(outputPath),
           outputSize,
@@ -640,7 +1001,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         }
         throw formatSafeIpcError(error, 'general');
       } finally {
-        zeroize(documentBuffer);
+        zeroize(documentBuffer, keyfileBuffer);
       }
     },
   );
@@ -652,23 +1013,36 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
       rawRequest: unknown,
     ): Promise<DecryptFileResult> => {
       let keyBuffer: Buffer | null = null;
+      let keyfileBuffer: Buffer | null = null;
       let kdocBuffer: Buffer | null = null;
       let plaintextBuffer: Buffer | null = null;
+      let rateLimitKey: string | null = null;
 
       try {
         assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
         const request = validateDecryptFileRequest(rawRequest);
         const operationId =
           request.operationId ?? crypto.randomBytes(8).toString('hex');
+        rateLimitKey = path.resolve(request.inputPath);
 
         keyBuffer = stringToSensitiveBuffer(request.accessKey);
 
         emitProgressSafe(event, operationId, 'decrypt', 'reading', 15);
         const kdocFile = await readValidatedKdocFile(request.inputPath);
         kdocBuffer = kdocFile.buffer;
+        rateLimitKey = kdocFile.filePath;
+
+        if (request.keyfilePath !== undefined) {
+          keyfileBuffer = await readKeyfileBytes(request.keyfilePath);
+        }
 
         emitProgressSafe(event, operationId, 'decrypt', 'deriving-key', 40);
-        const opened = await openKdoc(kdocFile.buffer, keyBuffer);
+        const opened = await openKdoc(
+          kdocFile.buffer,
+          keyBuffer,
+          keyfileBuffer !== null ? { keyfileBytes: keyfileBuffer } : {},
+        );
+        rateLimiter.reset(rateLimitKey);
         plaintextBuffer = opened.plaintext;
         emitProgressSafe(event, operationId, 'decrypt', 'decrypting', 75);
 
@@ -728,9 +1102,16 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
           createdAt: opened.metadata.createdAt,
         };
       } catch (error: unknown) {
+        if (
+          rateLimitKey !== null &&
+          isKilitDocError(error) &&
+          error.code === 'AUTH_FAILED'
+        ) {
+          await rateLimiter.applyFailureDelay(rateLimitKey);
+        }
         throw formatSafeIpcError(error, 'decrypt');
       } finally {
-        zeroize(keyBuffer, kdocBuffer, plaintextBuffer);
+        zeroize(keyBuffer, keyfileBuffer, kdocBuffer, plaintextBuffer);
       }
     },
   );

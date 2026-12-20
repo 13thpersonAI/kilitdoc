@@ -4,6 +4,9 @@ import {
   Check,
   Copy,
   Eraser,
+  FileKey2,
+  QrCode,
+  Shield,
   ShieldAlert,
   Timer,
   Trash2,
@@ -13,6 +16,7 @@ import {
   mapErrorToUserMessage,
 } from '../utils/uiHelpers';
 import { KeyDisplay } from './KeyDisplay';
+import { QrCodeSvg } from './QrCodeSvg';
 import { StatusBanner } from './StatusBanner';
 
 interface ViewOnceKeyModalProps {
@@ -20,6 +24,9 @@ interface ViewOnceKeyModalProps {
   readonly oneTimeKey: string;
   readonly entropyBits: number;
   readonly outputFileName: string;
+  readonly usedKeyfile?: boolean;
+  readonly keyfileName?: string;
+  readonly onContentProtectionSync?: (enabled: boolean) => void;
   readonly onConfirmed: () => void;
 }
 
@@ -37,9 +44,13 @@ export function ViewOnceKeyModal({
   oneTimeKey,
   entropyBits,
   outputFileName,
+  usedKeyfile = false,
+  keyfileName,
+  onContentProtectionSync,
   onConfirmed,
 }: ViewOnceKeyModalProps) {
   const [hasConfirmedSave, setHasConfirmedSave] = useState(false);
+  const [showQrCode, setShowQrCode] = useState(false);
   const [isCopying, setIsCopying] = useState(false);
   const [isClearingClipboard, setIsClearingClipboard] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
@@ -60,6 +71,53 @@ export function ViewOnceKeyModal({
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const copyButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  // Modal açıldığında ekran kaydı koruması kapalıysa otomatik etkinleştir; kapandığında önceki tercihe dön
+  useEffect(() => {
+    const bridge = window.kilitdoc;
+    if (!bridge) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let shouldRestoreDisabled = false;
+
+    void bridge
+      .getContentProtection()
+      .then((state) => {
+        if (cancelled) {
+          return undefined;
+        }
+        if (!state.enabled) {
+          shouldRestoreDisabled = true;
+          return bridge
+            .setContentProtection({ enabled: true })
+            .then((nextState) => {
+              if (!cancelled) {
+                onContentProtectionSync?.(nextState.enabled);
+              }
+            });
+        }
+        return undefined;
+      })
+      .catch(() => {
+        // Ekran koruması sorgusu başarısız olursa mevcut pencere koruması sürdürülür.
+      });
+
+    return () => {
+      cancelled = true;
+      if (shouldRestoreDisabled) {
+        void bridge
+          .setContentProtection({ enabled: false })
+          .then((restored) => {
+            onContentProtectionSync?.(restored.enabled);
+          })
+          .catch(() => {
+            // Geri yükleme başarısız olursa güvenli varsayılan korunur.
+          });
+      }
+    };
+  }, [onContentProtectionSync]);
 
   // Odak yakalama (focus trap) ve ESC ile kazara kapatmayı kesin engelleme
   useEffect(() => {
@@ -252,7 +310,7 @@ export function ViewOnceKeyModal({
         aria-modal="true"
         aria-labelledby="view-once-title"
         aria-describedby="view-once-warning"
-        className="w-full max-w-2xl rounded-card border border-kd-border-strong bg-kd-surface p-6 shadow-modal sm:p-7"
+        className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-card border border-kd-border-strong bg-kd-surface p-6 shadow-modal sm:p-7"
       >
         {/* Başlık — Üst kapatma çarpısı (X) güvenlik gereği KESİNLİKLE yoktur */}
         <div className="flex items-start gap-3.5">
@@ -274,6 +332,14 @@ export function ViewOnceKeyModal({
               </h2>
               <span className="rounded-pill border border-kd-warning/40 bg-kd-warning-soft px-2.5 py-0.5 text-[11px] font-semibold text-kd-warning">
                 Yalnızca 1 Kez Gösterilir
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-pill border border-kd-success/40 bg-kd-success-soft px-2.5 py-0.5 text-[11px] font-semibold text-kd-success">
+                <Shield
+                  className="h-3 w-3"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+                Ekran Kaydı Koruması Aktif
               </span>
             </div>
             <p className="mt-1 truncate text-xs text-kd-text-muted">
@@ -302,9 +368,93 @@ export function ViewOnceKeyModal({
           </p>
         </div>
 
+        {/* Keyfile 2FA Hatırlatma Rozeti */}
+        {usedKeyfile ? (
+          <div
+            role="note"
+            className="mt-3 flex items-start gap-3 rounded-control border border-kd-primary/40 bg-kd-primary-soft/65 p-3.5"
+          >
+            <FileKey2
+              className="mt-0.5 h-4 w-4 shrink-0 text-kd-primary"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-pill border border-kd-primary/40 bg-kd-surface px-2 py-0.5 text-[11px] font-semibold text-kd-primary">
+                  Keyfile 2FA Etkin
+                </span>
+                {keyfileName ? (
+                  <span className="truncate font-mono text-[11px] font-medium text-kd-text">
+                    {keyfileName}
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-xs leading-relaxed text-kd-text">
+                B kişisinin dosyayı açabilmesi için bu anahtara ek olarak
+                seçilen Keyfile dosyasına da ihtiyacı vardır.
+              </p>
+            </div>
+          </div>
+        ) : null}
+
         {/* 4'lü Blok Monospace Anahtar Kartı */}
         <div className="mt-5">
           <KeyDisplay rawKey={oneTimeKey} entropyBits={entropyBits} />
+        </div>
+
+        {/* Çevrimdışı QR Kod Alanı (Hava Boşluklu Aktarım) */}
+        <div className="mt-4 rounded-control border border-kd-border bg-kd-surface-subtle/50 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <QrCode
+                className="h-4 w-4 text-kd-primary"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span className="text-xs font-semibold text-kd-text">
+                Çevrimdışı QR Kod (Hava Boşluklu Aktarım)
+              </span>
+            </div>
+
+            <button
+              type="button"
+              aria-expanded={showQrCode}
+              disabled={isConfirming}
+              onClick={() => setShowQrCode((current) => !current)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors duration-150 disabled:opacity-50 ${
+                showQrCode
+                  ? 'border-kd-primary bg-kd-primary-soft text-kd-primary'
+                  : 'border-kd-border-strong bg-kd-surface text-kd-text hover:border-kd-primary hover:bg-kd-elevated'
+              }`}
+            >
+              <QrCode
+                className="h-3.5 w-3.5"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              {showQrCode ? 'QR Kodu Gizle' : 'QR Kod Göster'}
+            </button>
+          </div>
+
+          {showQrCode ? (
+            <div className="mt-3.5 flex flex-col items-center gap-4 border-t border-kd-border pt-3.5 sm:flex-row sm:items-center">
+              <div className="shrink-0 rounded-control border border-kd-border-strong bg-white p-2 shadow-xs">
+                <QrCodeSvg value={oneTimeKey} size={172} />
+              </div>
+
+              <div className="space-y-2 text-center sm:text-left">
+                <p className="text-xs leading-relaxed font-medium text-kd-text">
+                  Hava boşluklu (air-gapped) aktarım: B kişisi bu QR kodu
+                  telefon kamerasıyla doğrudan okutabilir.
+                </p>
+                <p className="text-[11px] leading-relaxed text-kd-text-muted">
+                  QR kod %100 yerel olarak cihazınızda inline SVG biçiminde
+                  üretilir; hiçbir harici servise veya ağa veri gönderilmez.
+                </p>
+              </div>
+            </div>
+          ) : null}
         </div>
 
         {/* Tek Tıkla Kopyala ve 30 sn Pano Temizleme Geri Sayımı */}

@@ -1,6 +1,9 @@
 import type {
   EncryptOutputFormat,
+  InspectKdocResult,
   IpcAlphabetProfileId,
+  IpcCipherMode,
+  IpcSecurityProfile,
   OperationStage,
   SelectFileMode,
 } from '../../shared/ipc-types';
@@ -26,6 +29,82 @@ export const KEY_MAX_LENGTH = 32;
 export const DEFAULT_CLIPBOARD_CLEAR_SECONDS = 30;
 export const DEFAULT_ALPHABET_PROFILE: IpcAlphabetProfileId = 'readable-safe';
 export const DEFAULT_OUTPUT_FORMAT: EncryptOutputFormat = 'kdoc';
+export const DEFAULT_SECURITY_PROFILE: IpcSecurityProfile = 'standard';
+export const DEFAULT_CIPHER_MODE: IpcCipherMode = 'aes-256-gcm';
+export const DEFAULT_ENABLE_PADDING = true;
+
+export interface UiSecurityProfileOption {
+  readonly id: IpcSecurityProfile;
+  readonly label: string;
+  readonly paramsLabel: string;
+  readonly description: string;
+  readonly memoryMiB: number;
+  readonly iterations: number;
+}
+
+export const UI_SECURITY_PROFILES: readonly UiSecurityProfileOption[] =
+  Object.freeze([
+    {
+      id: 'standard',
+      label: 'Standart',
+      paramsLabel: '64 MiB • 3 tur',
+      description: 'Hızlı ve güçlü',
+      memoryMiB: 64,
+      iterations: 3,
+    },
+    {
+      id: 'high',
+      label: 'Yüksek',
+      paramsLabel: '128 MiB • 3 tur',
+      description: 'Hassas belgeler',
+      memoryMiB: 128,
+      iterations: 3,
+    },
+    {
+      id: 'paranoid',
+      label: 'Paranoid',
+      paramsLabel: '256 MiB • 4 tur',
+      description: 'Maksimum kaba kuvvet direnci',
+      memoryMiB: 256,
+      iterations: 4,
+    },
+  ]);
+
+export interface UiCipherModeOption {
+  readonly id: IpcCipherMode;
+  readonly label: string;
+  readonly subtitle: string;
+  readonly description: string;
+}
+
+export const UI_CIPHER_MODES: readonly UiCipherModeOption[] = Object.freeze([
+  {
+    id: 'aes-256-gcm',
+    label: 'AES-256-GCM',
+    subtitle: 'Standart AEAD',
+    description: 'Donanım hızlandırmalı 256-bit kimlik doğrulamalı şifreleme',
+  },
+  {
+    id: 'cascade-aes-chacha',
+    label: 'Çift Kaskad',
+    subtitle: 'AES-256-GCM + ChaCha20-Poly1305',
+    description: 'HKDF-SHA-512 alan ayrıştırmalı iki bağımsız AEAD katmanı',
+  },
+]);
+
+export interface SelectedKeyfileSummary {
+  readonly filePath: string;
+  readonly name: string;
+  readonly size: number;
+}
+
+export type SecurityBadgeTone = 'neutral' | 'primary' | 'success' | 'warning';
+
+export interface SecurityBadgeItem {
+  readonly id: string;
+  readonly label: string;
+  readonly tone: SecurityBadgeTone;
+}
 
 export interface UiAlphabetProfile {
   readonly id: IpcAlphabetProfileId;
@@ -343,6 +422,14 @@ export function mapErrorToUserMessage(
   const code = extractErrorCode(error) ?? 'UNKNOWN_ERROR';
 
   switch (code) {
+    case 'KEYFILE_REQUIRED':
+      return {
+        code,
+        title: '2. Faktör Anahtar Dosyası (Keyfile) Gerekli',
+        message:
+          'Bu belge 2. Faktör Anahtar Dosyası (Keyfile) ile korunuyor. Devam etmek için lütfen ilgili anahtar dosyasını seçin.',
+        recoverable: true,
+      };
     case 'AUTH_FAILED':
     case 'CORRUPTED_CONTAINER':
     case 'INTEGRITY_MISMATCH':
@@ -475,19 +562,19 @@ export function getProgressStageInfo(
       return {
         stage,
         label: 'Güvenli anahtar türetiliyor',
-        detail: 'Argon2id (64 MiB · t=3) ile kaba kuvvet korumalı anahtar türetiliyor…',
+        detail: 'Argon2id ile kaba kuvvet korumalı anahtar türetiliyor…',
       };
     case 'encrypting':
       return {
         stage,
-        label: 'AES-256-GCM ile şifreleniyor',
+        label: 'Belge şifreleniyor',
         detail: 'Belge ve üst veriler kimlik doğrulamalı şifreleme ile mühürleniyor…',
       };
     case 'decrypting':
       return {
         stage,
         label: 'Bütünlük doğrulanıyor ve çözülüyor',
-        detail: 'AES-256-GCM doğrulama etiketi ve SHA-256 bütünlüğü kontrol ediliyor…',
+        detail: 'AEAD doğrulama etiketi ve SHA-256 bütünlüğü kontrol ediliyor…',
       };
     case 'writing':
       return {
@@ -508,6 +595,120 @@ export function getProgressStageInfo(
             : 'Tüm doğrulamalar başarıyla geçti.',
       };
   }
+}
+
+/**
+ * Argon2id güvenlik profilini kısa, yüksek okunabilirlikli rozet metnine dönüştürür.
+ */
+export function getSecurityProfileBadgeLabel(
+  profile: IpcSecurityProfile | 'custom',
+  memoryKiB?: number,
+): string {
+  switch (profile) {
+    case 'standard':
+      return '64 MiB Argon2id';
+    case 'high':
+      return '128 MiB Argon2id';
+    case 'paranoid':
+      return '256 MiB Argon2id';
+    case 'custom':
+      if (typeof memoryKiB === 'number' && Number.isFinite(memoryKiB) && memoryKiB > 0) {
+        const mib = Math.max(1, Math.round(memoryKiB / 1024));
+        return `${mib} MiB Argon2id`;
+      }
+      return 'Özel Argon2id';
+  }
+}
+
+/**
+ * Şifreleme motorunu kısa Türkçe rozet metnine dönüştürür.
+ */
+export function getCipherModeBadgeLabel(cipherMode: IpcCipherMode): string {
+  return cipherMode === 'cascade-aes-chacha' ? 'Çift Kaskad' : 'AES-256-GCM';
+}
+
+/**
+ * `inspectKdoc` çıktısını DecryptView dosya kartı için tutarlı güvenlik rozetlerine dönüştürür.
+ */
+export function formatKdocInspectionBadges(
+  info: InspectKdocResult,
+): readonly SecurityBadgeItem[] {
+  const badges: SecurityBadgeItem[] = [
+    {
+      id: 'version',
+      label: info.version === 2 ? 'v2' : 'v1',
+      tone: info.version === 2 ? 'primary' : 'neutral',
+    },
+    {
+      id: 'cipher',
+      label: getCipherModeBadgeLabel(info.cipherMode),
+      tone: info.cipherMode === 'cascade-aes-chacha' ? 'primary' : 'neutral',
+    },
+    {
+      id: 'kdf',
+      label: getSecurityProfileBadgeLabel(info.securityProfile, info.memoryKiB),
+      tone: info.securityProfile === 'paranoid' ? 'primary' : 'neutral',
+    },
+  ];
+
+  if (info.isPadded) {
+    badges.push({
+      id: 'padme',
+      label: 'PADME Dolgulu',
+      tone: 'success',
+    });
+  }
+
+  if (info.requiresKeyfile) {
+    badges.push({
+      id: 'keyfile',
+      label: 'Keyfile Gerekli',
+      tone: 'warning',
+    });
+  }
+
+  return badges;
+}
+
+/**
+ * Tamamlanan şifreleme özet kartı için etkin v2.0 kalkan rozetlerini üretir.
+ */
+export function formatEncryptionShieldBadges(summary: {
+  readonly securityProfile: IpcSecurityProfile;
+  readonly cipherMode: IpcCipherMode;
+  readonly isPadded: boolean;
+  readonly usedKeyfile: boolean;
+}): readonly SecurityBadgeItem[] {
+  const badges: SecurityBadgeItem[] = [
+    {
+      id: 'cipher',
+      label: getCipherModeBadgeLabel(summary.cipherMode),
+      tone: summary.cipherMode === 'cascade-aes-chacha' ? 'primary' : 'neutral',
+    },
+    {
+      id: 'kdf',
+      label: getSecurityProfileBadgeLabel(summary.securityProfile),
+      tone: summary.securityProfile === 'paranoid' ? 'primary' : 'neutral',
+    },
+  ];
+
+  if (summary.isPadded) {
+    badges.push({
+      id: 'padme',
+      label: 'PADME',
+      tone: 'success',
+    });
+  }
+
+  if (summary.usedKeyfile) {
+    badges.push({
+      id: 'keyfile',
+      label: 'Keyfile 2FA',
+      tone: 'warning',
+    });
+  }
+
+  return badges;
 }
 
 /**

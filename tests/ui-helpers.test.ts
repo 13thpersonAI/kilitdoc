@@ -4,13 +4,20 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateEntropyBits,
   createOperationId,
+  DEFAULT_CIPHER_MODE,
+  DEFAULT_ENABLE_PADDING,
+  DEFAULT_SECURITY_PROFILE,
   extractErrorCode,
   formatBytes,
+  formatEncryptionShieldBadges,
   formatFingerprintShort,
+  formatKdocInspectionBadges,
   formatKeyWithBlocks,
+  getCipherModeBadgeLabel,
   getEntropyStrengthLabel,
   getFileExtension,
   getProgressStageInfo,
+  getSecurityProfileBadgeLabel,
   KEY_DEFAULT_LENGTH,
   KEY_MAX_LENGTH,
   KEY_MIN_LENGTH,
@@ -19,6 +26,8 @@ import {
   sanitizePastedKey,
   splitKeyIntoBlocks,
   SUPPORTED_DOCUMENT_EXTENSIONS,
+  UI_CIPHER_MODES,
+  UI_SECURITY_PROFILES,
   validateSelectedFile,
 } from '../src/ui/utils/uiHelpers.js';
 
@@ -180,6 +189,17 @@ describe('Faz 4 — UI saf yardımcı fonksiyonlar (uiHelpers)', () => {
       expect(auth.recoverable).toBe(true);
     });
 
+    it('KEYFILE_REQUIRED için açık Türkçe 2FA anahtar dosyası mesajı üretir', () => {
+      const mapped = mapErrorToUserMessage(
+        new Error('[KEYFILE_REQUIRED] keyfile missing'),
+        'decrypt',
+      );
+      expect(mapped.code).toBe('KEYFILE_REQUIRED');
+      expect(mapped.title).toContain('Keyfile');
+      expect(mapped.message).toContain('Anahtar Dosyası');
+      expect(mapped.recoverable).toBe(true);
+    });
+
     it('INVALID_FORMAT için geçerli .kdoc uyarısı üretir', () => {
       const mapped = mapErrorToUserMessage(
         new Error('[INVALID_FORMAT] bad magic'),
@@ -303,6 +323,106 @@ describe('Faz 4 — UI saf yardımcı fonksiyonlar (uiHelpers)', () => {
     });
   });
 
+  describe('v2.0 Ultra Pro güvenlik profili ve kalkan rozet yardımcıları', () => {
+    it('varsayılan v2.0 ayarlarını ve profil kataloglarını doğru sağlar', () => {
+      expect(DEFAULT_SECURITY_PROFILE).toBe('standard');
+      expect(DEFAULT_CIPHER_MODE).toBe('aes-256-gcm');
+      expect(DEFAULT_ENABLE_PADDING).toBe(true);
+      expect(UI_SECURITY_PROFILES.map((p) => p.id)).toEqual([
+        'standard',
+        'high',
+        'paranoid',
+      ]);
+      expect(UI_CIPHER_MODES.map((m) => m.id)).toEqual([
+        'aes-256-gcm',
+        'cascade-aes-chacha',
+      ]);
+    });
+
+    it('Argon2id profil ve şifreleme motoru rozet metinlerini doğru biçimlendirir', () => {
+      expect(getSecurityProfileBadgeLabel('standard')).toBe('64 MiB Argon2id');
+      expect(getSecurityProfileBadgeLabel('high')).toBe('128 MiB Argon2id');
+      expect(getSecurityProfileBadgeLabel('paranoid')).toBe('256 MiB Argon2id');
+      expect(getSecurityProfileBadgeLabel('custom', 32768)).toBe(
+        '32 MiB Argon2id',
+      );
+      expect(getSecurityProfileBadgeLabel('custom')).toBe('Özel Argon2id');
+
+      expect(getCipherModeBadgeLabel('aes-256-gcm')).toBe('AES-256-GCM');
+      expect(getCipherModeBadgeLabel('cascade-aes-chacha')).toBe('Çift Kaskad');
+    });
+
+    it('formatKdocInspectionBadges v2 ve v1 kapsayıcı niteliklerini eksiksiz rozetlere dönüştürür', () => {
+      const v2Badges = formatKdocInspectionBadges({
+        version: 2,
+        cipherMode: 'cascade-aes-chacha',
+        securityProfile: 'paranoid',
+        memoryKiB: 262144,
+        iterations: 4,
+        parallelism: 1,
+        requiresKeyfile: true,
+        isPadded: true,
+        totalSize: 8192,
+        sourceFormat: 'kdoc',
+      });
+
+      expect(v2Badges.map((b) => b.label)).toEqual([
+        'v2',
+        'Çift Kaskad',
+        '256 MiB Argon2id',
+        'PADME Dolgulu',
+        'Keyfile Gerekli',
+      ]);
+
+      const v1Badges = formatKdocInspectionBadges({
+        version: 1,
+        cipherMode: 'aes-256-gcm',
+        securityProfile: 'standard',
+        memoryKiB: 65536,
+        iterations: 3,
+        parallelism: 1,
+        requiresKeyfile: false,
+        isPadded: false,
+        totalSize: 2048,
+        sourceFormat: 'kdoc-html',
+      });
+
+      expect(v1Badges.map((b) => b.label)).toEqual([
+        'v1',
+        'AES-256-GCM',
+        '64 MiB Argon2id',
+      ]);
+    });
+
+    it('formatEncryptionShieldBadges şifreleme özet kartı için etkin kalkanları döndürür', () => {
+      const fullShields = formatEncryptionShieldBadges({
+        securityProfile: 'high',
+        cipherMode: 'cascade-aes-chacha',
+        isPadded: true,
+        usedKeyfile: true,
+      });
+
+      expect(fullShields.map((b) => b.label)).toEqual([
+        'Çift Kaskad',
+        '128 MiB Argon2id',
+        'PADME',
+        'Keyfile 2FA',
+      ]);
+
+      const basicShields = formatEncryptionShieldBadges({
+        securityProfile: 'standard',
+        cipherMode: 'aes-256-gcm',
+        isPadded: false,
+        usedKeyfile: false,
+      });
+
+      expect(basicShields.map((b) => b.label)).toEqual([
+        'AES-256-GCM',
+        '64 MiB Argon2id',
+      ]);
+    });
+  });
+
   describe('UI katmanı güvenlik sınırı statik denetimi (src/ui)', () => {
     it('src/ui içinde node:crypto, node:fs, electron, localStorage, Math.random veya harici ağ çağrısı bulunmaz', () => {
       const uiDir = path.resolve(process.cwd(), 'src', 'ui');
@@ -315,6 +435,7 @@ describe('Faz 4 — UI saf yardımcı fonksiyonlar (uiHelpers)', () => {
       }> = [
         { name: 'node:crypto', regex: /node:crypto/ },
         { name: 'node:fs', regex: /node:fs/ },
+        { name: 'src/core import', regex: /from\s+['"][^'"]*\/core(?:\/|['"])/ },
         { name: 'electron import', regex: /from\s+['"]electron['"]/ },
         { name: 'Math.random', regex: /Math\.random\s*\(/ },
         { name: 'localStorage', regex: /\blocalStorage\b/ },

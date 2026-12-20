@@ -45,7 +45,8 @@ flowchart LR
 | **Çalışma Mimarisi** | %100 Yerel / Sunucusuz (Offline, Serverless, Zero-Knowledge) |
 | **Anahtar Üretimi** | CSPRNG tabanlı, en az 16 karakter (varsayılan 20 karakter) eşsiz rastgele anahtar |
 | **Anahtar Gizliliği** | Yalnızca 1 kez gösterim (*View-Once*); sıfır disk/sunucu kaydı |
-| **Şifreleme & KDF** | **AES-256-GCM** (Gizlilik + Bütünlük) + **Argon2id** (Kaba kuvvet direnci) |
+| **Şifreleme & KDF** | **AES-256-GCM** veya **Çift Kaskad (`AES-256-GCM` + `ChaCha20-Poly1305` + `HKDF-SHA-512`)** + **Argon2id** (`64 / 128 / 256 MiB` profilleri) |
+| **Ultra Pro v2.0 Kalkanları** | **Keyfile 2FA** (512-bit `.kkey` üretici), **PADME** dosya boyutu gizleme, **Windows DWM Ekran Görüntüsü/Kaydı Koruması**, **Çevrimdışı SVG QR Kod**, **Anti-Brute-Force** bekleme ve **Canlı Kriptografi Öz-Testi (6/6 KAT)** |
 | **Çıktı Paket Formatları** | Doğrulama üst verisi gömülü `.kdoc` kapsayıcı + opsiyonel çevrimdışı `.kdoc.html` çözücü |
 | **Taşıma Kanalları** | E-posta, WhatsApp, USB Flash Bellek, yerel ağ ve bulut paylaşım bağlantıları |
 
