@@ -1,11 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import {
-  Activity,
-  ChevronRight,
-  Lock,
-  Shield,
-  ShieldCheck,
-} from 'lucide-react';
+import { Lock, Shield, ShieldCheck } from 'lucide-react';
 import type { SelectFileMode } from '../../shared/ipc-types';
 import { ThemeToggle, type ThemeMode } from './ThemeToggle';
 
@@ -18,7 +12,6 @@ interface HeaderBarProps {
   readonly contentProtectionEnabled: boolean;
   readonly contentProtectionBusy?: boolean;
   readonly onToggleContentProtection: () => void;
-  readonly onOpenSelfTest: () => void;
   readonly appVersion?: string;
 }
 
@@ -31,7 +24,6 @@ export function HeaderBar({
   contentProtectionEnabled,
   contentProtectionBusy = false,
   onToggleContentProtection,
-  onOpenSelfTest,
   appVersion = '2.0',
 }: HeaderBarProps) {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -233,38 +225,6 @@ export function HeaderBar({
                       />
                     </button>
                   </div>
-
-                  {/* Sistem Güvenlik Testi */}
-                  <button
-                    type="button"
-                    disabled={modeSwitchDisabled}
-                    onClick={() => {
-                      setIsSettingsOpen(false);
-                      onOpenSelfTest();
-                    }}
-                    className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors duration-150 hover:bg-kd-elevated disabled:opacity-50"
-                  >
-                    <div className="flex items-start gap-2.5">
-                      <Activity
-                        className="mt-0.5 h-4 w-4 shrink-0 text-kd-text-muted"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                      <div className="space-y-0.5">
-                        <span className="block text-[13px] font-medium text-kd-text">
-                          Sistem Güvenlik Testi
-                        </span>
-                        <span className="block text-xs text-kd-text-muted">
-                          Şifreleme motorunu canlı test et
-                        </span>
-                      </div>
-                    </div>
-                    <ChevronRight
-                      className="h-4 w-4 shrink-0 text-kd-text-muted"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                  </button>
                 </div>
 
                 <div className="border-t border-kd-border bg-kd-elevated/50 px-4 py-2.5">

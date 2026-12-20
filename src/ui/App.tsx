@@ -3,7 +3,6 @@ import type { AppRuntimeInfo, SelectFileMode } from '../shared/ipc-types';
 import { DecryptView } from './components/DecryptView';
 import { EncryptView } from './components/EncryptView';
 import { HeaderBar } from './components/HeaderBar';
-import { SelfTestModal } from './components/SelfTestModal';
 import type { ThemeMode } from './components/ThemeToggle';
 
 export function App() {
@@ -15,7 +14,6 @@ export function App() {
     useState<boolean>(true);
   const [contentProtectionBusy, setContentProtectionBusy] =
     useState<boolean>(false);
-  const [isSelfTestOpen, setIsSelfTestOpen] = useState<boolean>(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -102,7 +100,6 @@ export function App() {
         contentProtectionEnabled={contentProtectionEnabled}
         contentProtectionBusy={contentProtectionBusy}
         onToggleContentProtection={handleToggleContentProtection}
-        onOpenSelfTest={() => setIsSelfTestOpen(true)}
         appVersion={appInfo?.version ?? '2.0'}
       />
 
@@ -128,10 +125,6 @@ export function App() {
           Powered by 13th
         </span>
       </footer>
-
-      {isSelfTestOpen ? (
-        <SelfTestModal onClose={() => setIsSelfTestOpen(false)} />
-      ) : null}
     </div>
   );
 }
