@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { KilitDocError } from '../core/index.js';
 
 /**
  * Dosya yolu bazlı Anti-Brute-Force artan bekleme (exponential backoff) yöneticisi.
@@ -15,10 +16,14 @@ export const DEFAULT_RATE_LIMIT_DELAYS_MS: readonly number[] = Object.freeze([
 ]);
 
 const MAX_TRACKED_KEYS = 1024;
+const DEFAULT_MAX_CONCURRENT_OPERATIONS = 2;
+const DEFAULT_MAX_QUEUE_SIZE = 8;
 
 export interface RateLimiterOptions {
   readonly delaysMs?: readonly number[];
   readonly sleep?: (ms: number) => Promise<void>;
+  readonly maxConcurrent?: number;
+  readonly maxQueueSize?: number;
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -44,7 +49,13 @@ interface RateLimitEntry {
 export class RateLimiter {
   private readonly delaysMs: readonly number[];
   private readonly sleepFn: (ms: number) => Promise<void>;
+  private readonly maxConcurrent: number;
+  private readonly maxQueueSize: number;
   private readonly entries = new Map<string, RateLimitEntry>();
+  private readonly perKeyChains = new Map<string, Promise<void>>();
+  private readonly perKeyPendingCount = new Map<string, number>();
+  private readonly pendingGlobalQueue: Array<() => void> = [];
+  private activeGlobalCount = 0;
 
   public constructor(options: RateLimiterOptions = {}) {
     const rawDelays = options.delaysMs ?? DEFAULT_RATE_LIMIT_DELAYS_MS;
@@ -56,8 +67,96 @@ export class RateLimiter {
         'RateLimiter gecikme tablosu boş olmayan negatif-olmayan sayılardan oluşmalıdır.',
       );
     }
+    const maxConcurrent =
+      options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT_OPERATIONS;
+    const maxQueueSize = options.maxQueueSize ?? DEFAULT_MAX_QUEUE_SIZE;
+    if (
+      !Number.isInteger(maxConcurrent) ||
+      maxConcurrent < 1 ||
+      !Number.isInteger(maxQueueSize) ||
+      maxQueueSize < 0
+    ) {
+      throw new RangeError(
+        'RateLimiter eşzamanlılık ve kuyruk sınırları geçerli tamsayılar olmalıdır.',
+      );
+    }
     this.delaysMs = Object.freeze([...rawDelays]);
     this.sleepFn = options.sleep ?? defaultSleep;
+    this.maxConcurrent = maxConcurrent;
+    this.maxQueueSize = maxQueueSize;
+  }
+
+  /**
+   * Ağır KDF (Argon2id) ve şifreleme işlemlerinde eşzamanlı bellek tüketimini (OOM DoS)
+   * sınırlamak için global semafor uygular.
+   */
+  public async runWithGlobalLimit<T>(task: () => Promise<T>): Promise<T> {
+    if (this.activeGlobalCount >= this.maxConcurrent) {
+      if (this.pendingGlobalQueue.length >= this.maxQueueSize) {
+        throw new KilitDocError(
+          'FILE_IO_ERROR',
+          'Çok fazla eşzamanlı kriptografik işlem isteği var; lütfen mevcut işlemin bitmesini bekleyin.',
+        );
+      }
+      await new Promise<void>((resolve) => {
+        this.pendingGlobalQueue.push(resolve);
+      });
+    }
+
+    this.activeGlobalCount += 1;
+    try {
+      return await task();
+    } finally {
+      this.activeGlobalCount = Math.max(0, this.activeGlobalCount - 1);
+      const next = this.pendingGlobalQueue.shift();
+      if (next !== undefined) {
+        next();
+      }
+    }
+  }
+
+  /**
+   * Aynı dosya yolu için paralel şifre çözme isteklerini seri sıraya sokarak
+   * soğuma (cooldown) atlatmayı ve RAM tükenmesini (OOM DoS) engeller.
+   */
+  public async runSerialized<T>(
+    key: string,
+    task: () => Promise<T>,
+  ): Promise<T> {
+    const normalized = normalizeRateLimitKey(key);
+    const pendingCount = this.perKeyPendingCount.get(normalized) ?? 0;
+    if (pendingCount >= this.maxQueueSize) {
+      throw new KilitDocError(
+        'FILE_IO_ERROR',
+        'Çok fazla eşzamanlı kriptografik işlem isteği var; lütfen mevcut işlemin bitmesini bekleyin.',
+      );
+    }
+
+    this.perKeyPendingCount.set(normalized, pendingCount + 1);
+    const previous = this.perKeyChains.get(normalized) ?? Promise.resolve();
+
+    let releaseChain!: () => void;
+    const currentChain = new Promise<void>((resolve) => {
+      releaseChain = resolve;
+    });
+    const combinedChain = previous.then(() => currentChain);
+    this.perKeyChains.set(normalized, combinedChain);
+
+    try {
+      await previous;
+      return await this.runWithGlobalLimit(task);
+    } finally {
+      releaseChain();
+      const remaining = (this.perKeyPendingCount.get(normalized) ?? 1) - 1;
+      if (remaining <= 0) {
+        this.perKeyPendingCount.delete(normalized);
+        if (this.perKeyChains.get(normalized) === combinedChain) {
+          this.perKeyChains.delete(normalized);
+        }
+      } else {
+        this.perKeyPendingCount.set(normalized, remaining);
+      }
+    }
   }
 
   /**

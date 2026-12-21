@@ -441,9 +441,9 @@ function unpackAndVerifyInnerPayload(
 
   let parsed: unknown;
   try {
-    const metadataJson = innerPayload
-      .subarray(4, 4 + metadataLength)
-      .toString('utf8');
+    const metadataJson = new TextDecoder('utf-8', { fatal: true }).decode(
+      innerPayload.subarray(4, 4 + metadataLength),
+    );
     parsed = JSON.parse(metadataJson) as unknown;
   } catch {
     throw new KilitDocError(

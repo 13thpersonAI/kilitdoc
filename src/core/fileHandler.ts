@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { KDOC_MAGIC_BYTES } from './container.js';
@@ -112,9 +113,18 @@ export const MAX_KDOC_HTML_SIZE_BYTES =
 
 const MAX_OUTPUT_FILENAME_LENGTH = 180;
 const TEXT_VALIDATION_SAMPLE_BYTES = 64 * 1024;
+const READ_CHUNK_SIZE_BYTES = 64 * 1024;
 
 // Magic byte imzaları
 const PDF_MAGIC = Buffer.from('%PDF-', 'ascii');
+const MZ_MAGIC = Buffer.from([0x4d, 0x5a]);
+const MACHO_MAGIC_LIST: ReadonlyArray<Buffer> = [
+  Buffer.from([0xca, 0xfe, 0xba, 0xbe]),
+  Buffer.from([0xcf, 0xfa, 0xed, 0xfe]),
+  Buffer.from([0xfe, 0xed, 0xfa, 0xcf]),
+];
+const SHEBANG_MAGIC = Buffer.from([0x23, 0x21]);
+const PDF_POLYGLOT_MARKUP_REGEX = /<(?:!doctype|html|script|svg|iframe|object)\b/i;
 const ZIP_LOCAL_HEADER_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 const ZIP_EMPTY_ARCHIVE_MAGIC = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
 const OLE2_MAGIC = Buffer.from([
@@ -453,6 +463,24 @@ export function validateDocumentContent(
           'PDF dosyası geçerli %PDF- başlık imzasına sahip değil.',
         );
       }
+      if (pdfIndex > 0) {
+        const preamble = headerView.subarray(0, pdfIndex);
+        const hasDangerousBinaryPreamble =
+          startsWithBytes(preamble, MZ_MAGIC, 0) ||
+          startsWithBytes(preamble, ELF_MAGIC, 0) ||
+          startsWithBytes(preamble, ZIP_LOCAL_HEADER_MAGIC, 0) ||
+          startsWithBytes(preamble, SHEBANG_MAGIC, 0) ||
+          MACHO_MAGIC_LIST.some((magic) => startsWithBytes(preamble, magic, 0));
+        const hasMarkupPolyglot = PDF_POLYGLOT_MARKUP_REGEX.test(
+          preamble.toString('latin1'),
+        );
+        if (hasDangerousBinaryPreamble || hasMarkupPolyglot) {
+          throw new KilitDocError(
+            'UNSUPPORTED_FILE_TYPE',
+            'PDF dosyası geçersiz veya çalıştırılabilir/polyglot ön ek içeriyor.',
+          );
+        }
+      }
       return;
     }
 
@@ -776,6 +804,31 @@ export async function writeFileAtomic(
     await handle.close();
     handle = null;
 
+    // Yeniden adlandırma hemen öncesinde hedefin sembolik bağlantıya/dizine çevrilmediğini doğrula (TOCTOU savunması)
+    try {
+      const preRenameStats = await fs.lstat(resolvedTarget);
+      if (preRenameStats.isSymbolicLink() || preRenameStats.isDirectory()) {
+        throw new KilitDocError(
+          'INVALID_FILE_PATH',
+          'Hedef konum bir sembolik bağlantı veya dizin olamaz.',
+        );
+      }
+    } catch (error: unknown) {
+      if (error instanceof KilitDocError) {
+        throw error;
+      }
+      const errCode =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code ?? '')
+          : '';
+      if (errCode !== 'ENOENT') {
+        throw new KilitDocError(
+          'FILE_IO_ERROR',
+          'Hedef konum doğrulanamadı.',
+        );
+      }
+    }
+
     await fs.rename(tempPath, resolvedTarget);
     tempCreated = false;
   } catch (error: unknown) {
@@ -803,9 +856,10 @@ async function readRegularFileWithinLimit(
 
   const resolvedPath = path.resolve(filePath);
   let handle: fs.FileHandle | null = null;
+  const chunks: Buffer[] = [];
 
   try {
-    const lstats = await fs.lstat(resolvedPath);
+    const lstats = await fs.lstat(resolvedPath, { bigint: true });
     if (lstats.isSymbolicLink()) {
       throw new KilitDocError(
         'INVALID_FILE_PATH',
@@ -819,18 +873,66 @@ async function readRegularFileWithinLimit(
       );
     }
 
-    handle = await fs.open(resolvedPath, 'r');
-    const stats = await handle.stat();
-    if (!stats.isFile()) {
+    const openFlags =
+      fsConstants.O_RDONLY |
+      (process.platform !== 'win32' && typeof fsConstants.O_NOFOLLOW === 'number'
+        ? fsConstants.O_NOFOLLOW
+        : 0);
+    handle = await fs.open(resolvedPath, openFlags);
+
+    const fstats = await handle.stat({ bigint: true });
+    if (!fstats.isFile()) {
       throw new KilitDocError(
         'INVALID_FILE_PATH',
         'Seçilen yol düzenli bir dosya değil.',
       );
     }
-    validateFileSize(stats.size, maxBytes);
 
-    const buffer = await handle.readFile();
-    validateFileSize(buffer.byteLength, maxBytes);
+    // TOCTOU symlink/dosya değişimi kimlik doğrulaması (dev + ino)
+    if (
+      lstats.ino !== 0n &&
+      fstats.ino !== 0n &&
+      (lstats.ino !== fstats.ino || lstats.dev !== fstats.dev)
+    ) {
+      throw new KilitDocError(
+        'INVALID_FILE_PATH',
+        'Dosya okuma sırasında değiştirildi (TOCTOU koruması).',
+      );
+    }
+
+    if (fstats.size > BigInt(maxBytes)) {
+      validateFileSize(maxBytes + 1, maxBytes);
+    }
+    validateFileSize(Number(fstats.size), maxBytes);
+
+    // Sınırlı parçalı okuma (büyüyen dosya OOM DoS koruması)
+    let totalRead = 0;
+    while (true) {
+      const remainingAllowance = maxBytes - totalRead;
+      const toRequest =
+        remainingAllowance > 0
+          ? Math.min(READ_CHUNK_SIZE_BYTES, remainingAllowance + 1)
+          : 1;
+      const chunk = Buffer.allocUnsafe(toRequest);
+      const { bytesRead } = await handle.read(chunk, 0, toRequest, null);
+      if (bytesRead === 0) {
+        chunk.fill(0);
+        break;
+      }
+      totalRead += bytesRead;
+      if (totalRead > maxBytes) {
+        chunk.fill(0);
+        validateFileSize(maxBytes + 1, maxBytes);
+      }
+      chunks.push(bytesRead === chunk.byteLength ? chunk : chunk.subarray(0, bytesRead));
+    }
+
+    validateFileSize(totalRead, maxBytes);
+    const buffer = Buffer.concat(chunks, totalRead);
+    for (const part of chunks) {
+      part.fill(0);
+    }
+    chunks.length = 0;
 
     return {
       resolvedPath,
@@ -838,6 +940,10 @@ async function readRegularFileWithinLimit(
       size: buffer.byteLength,
     };
   } catch (error: unknown) {
+    for (const part of chunks) {
+      part.fill(0);
+    }
+    chunks.length = 0;
     if (error instanceof KilitDocError) {
       throw error;
     }

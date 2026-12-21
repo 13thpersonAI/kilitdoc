@@ -5,6 +5,8 @@ export const PRODUCTION_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
 
 const LOOPBACK_DEV_ORIGIN_PATTERN = /^http:\/\/127\.0\.0\.1:(\d{2,5})$/;
+const ALLOWED_DATA_IMAGE_URL_PATTERN =
+  /^data:image\/(?:png|jpeg|webp|svg\+xml)(?:;charset=utf-8)?(?:;base64)?,/i;
 
 function normalizeComparablePath(filePath: string): string {
   const resolved = path.resolve(filePath);
@@ -123,7 +125,7 @@ export function isAllowedRequestUrl(
   }
 
   if (parsed.protocol === 'data:') {
-    return true;
+    return ALLOWED_DATA_IMAGE_URL_PATTERN.test(requestUrl);
   }
 
   if (parsed.protocol === 'file:') {

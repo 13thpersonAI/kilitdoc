@@ -20,6 +20,18 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    const preventWindowDrop = (event: DragEvent): void => {
+      event.preventDefault();
+    };
+    window.addEventListener('dragover', preventWindowDrop);
+    window.addEventListener('drop', preventWindowDrop);
+    return () => {
+      window.removeEventListener('dragover', preventWindowDrop);
+      window.removeEventListener('drop', preventWindowDrop);
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     const bridge = window.kilitdoc;
     if (!bridge) {

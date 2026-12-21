@@ -11,6 +11,8 @@ export const AES_256_KEY_LENGTH = 32;
 export const KDOC_MAX_METADATA_BYTES = 64 * 1024;
 export const KEY_MIN_LENGTH = 16;
 export const KEY_MAX_INPUT_LENGTH = 256;
+export const MAX_OFFLINE_CONTAINER_BYTES = 116 * 1024 * 1024; // 116 MiB üst sınır (100 MiB belge + PADME + başlık)
+const OFFLINE_BACKOFF_MS: readonly number[] = [0, 500, 1500, 3000, 5000];
 
 const ALLOWED_DOWNLOAD_MIME_TYPES: ReadonlySet<string> = new Set([
   'application/pdf',
@@ -302,6 +304,12 @@ export function decodeBase64Chunked(base64Input: string): Uint8Array<ArrayBuffer
     throw new OfflineDecryptError(
       'CORRUPTED_CONTAINER',
       'Gömülü şifreli yük boş.',
+    );
+  }
+  if (outputLength > MAX_OFFLINE_CONTAINER_BYTES) {
+    throw new OfflineDecryptError(
+      'CORRUPTED_CONTAINER',
+      'Gömülü şifreli yük izin verilen maksimum boyutu aşıyor.',
     );
   }
 
@@ -789,6 +797,31 @@ export function initOfflineDecryptor(): void {
 
   let isBusy = false;
   let showKey = false;
+  let consecutiveFailures = 0;
+  let nextAttemptAllowedAt = 0;
+
+  const sleepMs = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      const timerFn =
+        typeof window !== 'undefined' && typeof window.setTimeout === 'function'
+          ? window.setTimeout.bind(window)
+          : setTimeout;
+      timerFn(resolve, ms);
+    });
+
+  const wipeKeyFieldOnUnload = (): void => {
+    keyInputEl.value = '';
+    showKey = false;
+    keyInputEl.type = 'password';
+  };
+
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.addEventListener === 'function'
+  ) {
+    window.addEventListener('beforeunload', wipeKeyFieldOnUnload);
+    window.addEventListener('pagehide', wipeKeyFieldOnUnload);
+  }
 
   const setHidden = (el: HTMLElement | null, hidden: boolean): void => {
     if (!el) {
@@ -912,6 +945,12 @@ export function initOfflineDecryptor(): void {
       let plaintext: Uint8Array<ArrayBuffer> | null = null;
 
       try {
+        const remainingCooldownMs = nextAttemptAllowedAt - Date.now();
+        if (remainingCooldownMs > 0) {
+          setProgress(4, 'Güvenlik beklemesi uygulanıyor…');
+          await sleepMs(remainingCooldownMs);
+        }
+
         kdocBytes = decodeBase64Chunked(rawPayload);
         setProgress(16, 'Argon2id ile anahtar türetiliyor…');
 
@@ -924,6 +963,8 @@ export function initOfflineDecryptor(): void {
             );
           },
         });
+        consecutiveFailures = 0;
+        nextAttemptAllowedAt = 0;
 
         plaintext = result.plaintext;
         setProgress(92, 'Bütünlük doğrulandı, belge indiriliyor…');
@@ -977,6 +1018,20 @@ export function initOfflineDecryptor(): void {
         setProgress(100, 'Tamamlandı.');
         setHidden(successBoxEl, false);
       } catch (error: unknown) {
+        if (
+          error instanceof OfflineDecryptError &&
+          (error.code === 'AUTH_FAILED' ||
+            error.code === 'CORRUPTED_CONTAINER' ||
+            error.code === 'INTEGRITY_MISMATCH')
+        ) {
+          consecutiveFailures += 1;
+          const delayIdx = Math.min(
+            consecutiveFailures,
+            OFFLINE_BACKOFF_MS.length - 1,
+          );
+          const delayMs = OFFLINE_BACKOFF_MS[delayIdx] ?? 5000;
+          nextAttemptAllowedAt = Date.now() + delayMs;
+        }
         showError(mapOfflineErrorMessage(error));
         keyInputEl.focus();
       } finally {

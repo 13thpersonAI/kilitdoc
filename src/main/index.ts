@@ -6,6 +6,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  Menu,
   session,
 } from 'electron';
 import { ViewOnceKeyManager } from '../core/index.js';
@@ -36,6 +37,10 @@ function cleanupSensitiveMemoryAndClipboard(): void {
   viewOnceManager.destroyAll();
   decryptRateLimiter.clearAll();
   void clipboardGuard.clearNow();
+  if (app.isReady()) {
+    void session.defaultSession.clearCache().catch(() => undefined);
+    void session.defaultSession.clearStorageData().catch(() => undefined);
+  }
 }
 
 function getDevOrigin(): string | null {
@@ -59,6 +64,15 @@ function setupNetworkIsolationAndCsp(
   );
 
   defaultSession.setPermissionCheckHandler(() => false);
+  defaultSession.setDevicePermissionHandler(() => false);
+  defaultSession.setCertificateVerifyProc((_request, callback) => {
+    callback(-2);
+  });
+  defaultSession.on('will-download', (_event, item) => {
+    item.cancel();
+  });
+  void defaultSession.clearCache().catch(() => undefined);
+  void defaultSession.clearStorageData().catch(() => undefined);
 
   defaultSession.webRequest.onBeforeRequest((details, callback) => {
     if (isAllowedRequestUrl(details.url, devOrigin, allowedUiDir)) {
@@ -131,6 +145,37 @@ function createMainWindow(
     }
   });
 
+  window.webContents.on('will-frame-navigate', (details) => {
+    if (!isAllowedNavigationUrl(details.url, devOrigin, uiEntryUrl)) {
+      details.preventDefault();
+    }
+  });
+
+  if (devOrigin === null) {
+    window.webContents.on('context-menu', (event) => {
+      event.preventDefault();
+    });
+    window.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') {
+        return;
+      }
+      const key = input.key.toLowerCase();
+      const ctrlOrMeta = input.control || input.meta;
+      const isBlockedFunctionKey = key === 'f12' || key === 'f5';
+      const isBlockedDevtoolsShortcut =
+        ctrlOrMeta && input.shift && (key === 'i' || key === 'j' || key === 'c');
+      const isBlockedReloadOrSource =
+        ctrlOrMeta && (key === 'r' || key === 'u');
+      if (
+        isBlockedFunctionKey ||
+        isBlockedDevtoolsShortcut ||
+        isBlockedReloadOrSource
+      ) {
+        event.preventDefault();
+      }
+    });
+  }
+
   window.once('ready-to-show', () => {
     window.show();
   });
@@ -167,6 +212,11 @@ app.on('web-contents-created', (_event, contents) => {
       redirectEvent.preventDefault();
     }
   });
+  contents.on('will-frame-navigate', (details) => {
+    if (!isAllowedNavigationUrl(details.url, currentDevOrigin, currentUiEntryUrl)) {
+      details.preventDefault();
+    }
+  });
 });
 
 app.on('before-quit', () => {
@@ -178,6 +228,8 @@ app.on('will-quit', () => {
     clipboard.clear();
   }
 });
+
+app.enableSandbox();
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
@@ -200,6 +252,10 @@ if (!hasSingleInstanceLock) {
     const uiEntryUrl = pathToFileURL(path.join(uiDir, 'index.html')).href;
     currentDevOrigin = devOrigin;
     currentUiEntryUrl = uiEntryUrl;
+
+    if (devOrigin === null) {
+      Menu.setApplicationMenu(null);
+    }
 
     setupNetworkIsolationAndCsp(devOrigin, uiDir);
     registerIpcHandlers({

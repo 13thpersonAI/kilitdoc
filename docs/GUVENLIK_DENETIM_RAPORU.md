@@ -1,12 +1,35 @@
 # 🛡️ KilitDoc Güvenlik Denetim Raporu (Security Audit)
 
 > **Tarih:** 21.12.2026  
-> **Kapsam:** Electron `45.7.0` Ana Süreç & Güvenlik Politikası, IPC Sınırı, Dosya Sistemi (NTFS/UNC/Symlink), Kriptografi Çekirdeği (`src/core/`), `.kdoc` v1/v2 İkili Ayrıştırıcı, Çevrimdışı `.kdoc.html` Paketleyici & Tarayıcı Çözücü ve Bağımlılık Zinciri (`npm audit`).  
+> **Sürüm / Kapsam:** KilitDoc v2.0 — Electron `45.7.0` Ana Süreç & Oturum Yalıtımı, IPC Sınırı (Main-Frame + Approved Paths + Concurrency Semaphore), Dosya Sistemi (NTFS/UNC/Symlink/TOCTOU/Bounded Read/PDF Polyglot), Kriptografi Çekirdeği (`src/core/`), `.kdoc` v1/v2 İkili Ayrıştırıcı, Çevrimdışı `.kdoc.html` Paketleyici & Tarayıcı Çözücü ve Bağımlılık Zinciri (`npm audit`).  
 > **Bağımlılık Güvenliği (`npm.cmd audit`):** **0 açık** (`critical: 0`, `high: 0`, `moderate: 0`, `low: 0`, `total: 0`).
 
 ---
 
-## 1. Tespit Edilen ve Giderilen 9 Güvenlik Bulgusu
+## 1. Anahtar Dosyada Saklanıyor mu? (Adli İkili Analiz Kanıtı)
+
+> **Soru:** *"Dosyayı şifreleyip başkasına gönderdim; alıcı usta bir yazılımcı olsa dahi dosyayı çözümleyip anahtara erişebilir mi?"*  
+> **Yanıt:** **Hayır — matematiksel ve adli olarak imkânsızdır.**
+
+KilitDoc **sıfır-bilgi (zero-knowledge)** mimarisiyle çalışır. Üretilen `.kdoc` ve `.kdoc.html` dosyalarının içinde **ne erişim anahtarı, ne anahtarın özeti (`SHA-256`), ne de türetilmiş Argon2id anahtarı** bulunur. Dosya yalnızca:
+- **54 baytlık açık başlık (AAD):** Sürüm, bayraklar, algoritma kimlikleri, Argon2id maliyet parametreleri (`m`, `t`, `p`), rastgele 128-bit `salt`, rastgele 96-bit `nonce` ve şifreli yük uzunluğu.
+- **Şifreli yük (`ciphertext`):** AES-256-GCM (v1) veya Çift Kaskad AES-256-GCM + ChaCha20-Poly1305 (v2) ile şifrelenmiş belge + JSON üst veri.
+- **128-bit kimlik doğrulama etiketi (`authTag`):** Herhangi bir 1-bitlik tahrifatı veya yanlış anahtarı anında yakalayan kriptografik etiket.
+
+`tests/standards-audit.test.ts` §1 adli testi, hem v1 hem v2 kapsayıcılarında aşağıdaki **7 kritik öğenin hiçbirinin bulunmadığını** bayt düzeyinde doğrular:
+1. Ham erişim anahtarı (UTF-8)
+2. Ham erişim anahtarı (UTF-16LE)
+3. Anahtarın ham `SHA-256` özeti
+4. Anahtarın hex `SHA-256` özeti
+5. Türetilmiş 256-bit `Argon2id` anahtarı
+6. Orijinal dosya adı (`cok-gizli-rapor-2026.pdf`)
+7. Düz metin içerik imzası (`GIZLI_BELGE_ICERIGI_987654`)
+
+Ayrıca **NIST SP 800-22 yaklaşımıyla** (`tests/standards-audit.test.ts` §2), 64 KiB tamamen tekdüze (`0x41`) belgeden üretilen şifreli yükün Shannon entropisi **> 7.95 bit/bayt** ölçülmüş; aynı belge ve aynı anahtarla iki ayrı şifreleme arasındaki Hamming bit uzaklığı `%45–%55` bandında doğrulanmıştır (**IND-CPA**).
+
+---
+
+## 2. Tur 1 — Tespit Edilen ve Giderilen 9 Güvenlik Bulgusu (`SEC-01..SEC-09`)
 
 | ID | Şiddet | Bileşen / Dosya | Risk / Saldırı Senaryosu | Uygulanan Düzeltme | Doğrulama |
 | :---: | :---: | :--- | :--- | :--- | :--- |
@@ -22,17 +45,35 @@
 
 ---
 
-## 2. Doğrulama Özeti
+## 3. Tur 2 — Dünya Standartları Kırmızı Takım Sertleştirmeleri (`SEC-10..SEC-14`)
 
-- **Otomatik Testler:** Tüm **11 test dosyası, 130 / 130 test** (önceki 119 test + yeni `tests/security-audit.test.ts` içinde 11 savunma regresyon testi) sıfır hatayla geçti (`2.91s`).
-- **Statik Analiz & Derleme:** `npm.cmd run build` (taze `offlineDecryptorBundle.ts` dahil), `npm.cmd run typecheck` ve `npm.cmd run lint` (`--max-warnings=0`) sıfır hata/uyarı ile geçti.
-- **Gerçek Electron `45.7.0` (BoringSSL) Canlı Öz-Testi:** `6/6` kontrol başarılı (`passed: true`, `352.4 ms`, `exit 0`).
+| ID | Şiddet | Bileşen / Dosya | Risk / Saldırı Senaryosu | Uygulanan Düzeltme | Doğrulama |
+| :---: | :---: | :--- | :--- | :--- | :--- |
+| **SEC-10** | **Yüksek** | `src/main/rateLimiter.ts`, `src/main/ipc.ts` | Çoklu paralel `decrypt-file` / `encrypt-file` IPC çağrılarının Argon2id (256 MiB) RAM tükenmesine (OOM DoS) veya cooldown yarışına yol açması | `RateLimiter` içine global semafor (`maxConcurrent: 2`, `maxQueueSize: 8`) ve dosya-bazlı seri kuyruk (`runSerialized`); `DECRYPT_FILE` kritik bölgesi seri, `SaveDialog` ve disk yazımı kilit dışında | `tests/standards-audit.test.ts` §4 |
+| **SEC-11** | **Yüksek** | `src/core/fileHandler.ts`, `src/main/ipc.ts` | Symlink-swap TOCTOU yarışı, büyüyen dosya ile bellek taşması, kaynak/keyfile üzerine yazma (self-overwrite) ve PDF polyglot ön ekleri (`MZ`, `ELF`, `ZIP`, `<script>`) | `O_NOFOLLOW` + `lstat`/`fstat` `dev+ino` doğrulaması, 64 KiB sınırlı parçalı okuma (limit aşımında `zeroize` + `FILE_TOO_LARGE`), `rename` öncesi ikinci `lstat`, `isSameLocalPath` kendini-ezme engeli ve PDF polyglot filtresi | `tests/standards-audit.test.ts` §5 |
+| **SEC-12** | **Yüksek** | `src/main/security.ts`, `src/main/ipc.ts`, `src/main/index.ts`, `src/ui/App.tsx`, `src/ui/components/DecryptView.tsx` | Alt çerçeve (subframe) IPC çağrısı, `data:text/html` isteği, Chromium indirme/cihaz izinleri, üretimde DevTools kısayolları ve drop/unload sızıntıları | `assertTrustedIpcEvent` (`senderFrame === sender.mainFrame`), `data:image/*` beyaz listesi, `app.enableSandbox()`, `will-frame-navigate`, `will-download` iptali, cihaz/sertifika reddi, `clearCache`/`clearStorageData`, üretimde menü/context-menu/`F12`/`Ctrl+Shift+I` engeli, global `dragover`/`drop` engeli ve `pagehide`/`beforeunload` girdi temizliği | `tests/standards-audit.test.ts` §6 |
+| **SEC-13** | **Orta** | `src/ui/offline-decryptor/decryptor.ts` | Çevrimdışı `.kdoc.html` içinde devasa Base64 yük ile bellek tahsis DoS'u, tarayıcıda hız sınırsız kaba kuvvet denemesi ve sayfa kapanırken anahtarın girdi kutusunda kalması | `MAX_OFFLINE_CONTAINER_BYTES` (116 MiB) tahsis-öncesi sınırı, tarayıcı tarafı `[0, 500, 1500, 3000, 5000]` ms artan bekleme ve `beforeunload`/`pagehide` şifre alanı temizliği | `tests/standards-audit.test.ts` §6 |
+| **SEC-14** | **Düşük** | `src/core/container.ts` | Üst veri JSON çözümlemesinde `.toString('utf8')` ile bozuk UTF-8 baytlarının sessizce `U+FFFD` replacement karakterine dönüşmesi | `new TextDecoder('utf-8', { fatal: true })` ile kesin reddi (`CORRUPTED_CONTAINER`) | `tests/standards-audit.test.ts` §5 |
 
 ---
 
-## 3. Bilinen ve Kabul Edilen Tehdit Modeli Sınırları
+## 4. Dünya Standartları Uyumluluk Matrisi
+
+| Standart / Referans | İlgili Kontrol / Gereksinim | KilitDoc Uygulaması | Test / Kanıt |
+| :--- | :--- | :--- | :--- |
+| **NIST SP 800-38D** | AES-256-GCM AEAD, 96-bit benzersiz IV, 128-bit Auth Tag, AAD bağlama | `encryptAes256Gcm` / `decryptAes256Gcm` + 54B AAD başlık bağlama | `tests/standards-audit.test.ts` §3 (TC-16 KAT) |
+| **IETF RFC 9106** | Argon2id bellek-sert KDF (`m=64/128/256 MiB`, `t=3/4`, `p=1`, 128-bit salt) | Node.js OpenSSL `crypto.argon2` + BoringSSL `@noble/hashes` otomatik yedek | `tests/standards-audit.test.ts` §3 (OpenSSL ↔ Noble parite) |
+| **IETF RFC 8439** | ChaCha20-Poly1305 AEAD (§2.8.2) & 32-bit sayaç taşma güvenliği | Çift Kaskad dış katman (`crypto` + saf TS RFC 8439 yedek) | `tests/standards-audit.test.ts` §3 (§2.8.2 KAT) |
+| **IETF RFC 5869** | HKDF-SHA-512 alan-ayrıştırılmış alt anahtar türetme | `deriveSubkeysHkdfSha512` (AES anahtarı, ChaCha anahtarı ve nonce ayrımı) | `tests/standards-audit.test.ts` §3 (HMAC-SHA-512 çapraz kontrol) |
+| **OWASP ASVS v4.0** | Kriptografi (V6), Dosya İşleme (V12), Doğrulama (V5), Hata/Log Gizliliği (V7) | Sıfır-bilgi tasarım, `zeroize`, hata maskeleme, oracle-safe gecikme, katı şema doğrulama | `tests/security-audit.test.ts`, `tests/standards-audit.test.ts` |
+| **OWASP Electron Security / Electronegativity** | `contextIsolation`, `sandbox`, `nodeIntegration: false`, `webSecurity`, `enableSandbox`, main-frame IPC, CSP, `will-download`/`will-frame-navigate` | Tüm sertleştirmeler `src/main/index.ts`, `security.ts`, `ipc.ts` ve `preload.ts` içinde aktif | `tests/security-audit.test.ts` §1 & §5, `tests/standards-audit.test.ts` §6 |
+| **CWE Top 25 (Seçili)** | CWE-20 (Girdi), CWE-22 (Path Traversal), CWE-79 (XSS), CWE-200 (Bilgi Sızıntısı), CWE-307 (Brute-Force), CWE-327 (Kripto), CWE-330 (CSPRNG), CWE-362/367 (Yarış/TOCTOU), CWE-400 (DoS), CWE-434 (Tehlikeli Dosya) | Tümü Tur 1 ve Tur 2'de savunma katmanları ve regresyon testleriyle kapatıldı | `tests/security-audit.test.ts`, `tests/standards-audit.test.ts` |
+
+---
+
+## 5. Bilinen ve Kabul Edilen Tehdit Modeli Sınırları
 
 Kriptografi ve uygulama yalıtımı tam olsa da aşağıdaki dış etmenler tasarım gereği herhangi bir yerel yazılımın tek başına engelleyemeyeceği sınırlardır:
 1. **Aktif İşletim Sistemi Zararlıları (Keylogger / Rootkit):** Güvenilmeyen, virüslü bir cihazda klavye girişleri veya açık belgenin kendisi işletim sistemi seviyesinde izlenebilir.
 2. **İnsan Kaynaklı Paylaşım Hijyeni:** Şifreli paket ile tek seferlik anahtarın aynı kanaldan gönderilmemesi (out-of-band veya QR kod aktarımı önerilir) ve şifrelenen belgenin orijinal şifresiz kopyasının ortak ortamlarda bırakılmaması kullanıcının sorumluluğundadır.
-3. **Kalıcı Bellek (RAM) Sınırları:** JavaScript/V8 ortamında immutable dizgeler (`string`) GC çalışana kadar bellekte kısa süre kalabilir; bu nedenle KilitDoc tüm ikili tamponları (`Buffer` / `Uint8Array`) `zeroize` (`fill(0)`) ile sıfırlar ve View-Once oturumlarını sınırlayıp otomatik temizler.
+3. **Kalıcı Bellek (RAM) Sınırları:** JavaScript/V8 ortamında immutable dizgeler (`string`) GC çalışana kadar bellekte kısa süre kalabilir; bu nedenle KilitDoc tüm ikili tamponları (`Buffer` / `Uint8Array`) `zeroize` (`fill(0)`) ile sıfırlar, View-Once oturumlarını sınırlar ve pencere kapanışında oturum/önbellek temizliği uygular.

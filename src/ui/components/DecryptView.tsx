@@ -74,7 +74,25 @@ export function DecryptView({ onNavigationLockChange }: DecryptViewProps) {
   }, [isDecrypting, onNavigationLockChange]);
 
   useEffect(() => {
+    const inputEl = keyInputRef.current;
+    const wipeInput = (): void => {
+      setAccessKey('');
+      setShowKey(false);
+      if (keyInputRef.current) {
+        keyInputRef.current.value = '';
+      }
+      if (inputEl) {
+        inputEl.value = '';
+      }
+    };
+    window.addEventListener('beforeunload', wipeInput);
+    window.addEventListener('pagehide', wipeInput);
     return () => {
+      window.removeEventListener('beforeunload', wipeInput);
+      window.removeEventListener('pagehide', wipeInput);
+      if (inputEl) {
+        inputEl.value = '';
+      }
       activeOperationIdRef.current = null;
       inspectRequestIdRef.current += 1;
       onNavigationLockChange(false);
