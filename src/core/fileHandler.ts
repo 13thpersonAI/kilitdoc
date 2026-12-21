@@ -102,6 +102,40 @@ export const DANGEROUS_DECRYPT_OUTPUT_EXTENSIONS: ReadonlySet<string> = new Set(
   '.jse',
   '.gadget',
   '.sct',
+  // Android
+  '.apk',
+  '.apks',
+  '.apkm',
+  '.xapk',
+  '.aab',
+  '.dex',
+  // iOS / macOS
+  '.ipa',
+  '.mobileconfig',
+  '.provisionprofile',
+  '.command',
+  '.terminal',
+  '.action',
+  '.workflow',
+  '.scpt',
+  '.applescript',
+  '.webloc',
+  '.inetloc',
+  // Linux / Sunucu / Çapraz-Platform
+  '.desktop',
+  '.appimage',
+  '.deb',
+  '.rpm',
+  '.run',
+  '.py',
+  '.pyw',
+  '.rb',
+  '.pl',
+  '.php',
+  '.asp',
+  '.aspx',
+  '.jsp',
+  '.swf',
 ]);
 
 export const MAX_DOCUMENT_SIZE_BYTES = 100 * 1024 * 1024; // 100 MiB
@@ -222,13 +256,15 @@ export function getMimeTypeForExtension(extOrPath: string): string {
 /**
  * Şifrelenecek belge uzantısını beyaz listeye ve çalıştırılabilir kara listesine göre doğrular.
  */
-const WINDOWS_UNC_OR_DEVICE_REGEX = /^(\\\\|\/\/)/;
+const WINDOWS_UNC_OR_DEVICE_REGEX = /^(\\\\|\/\/|\\?\?\\)/;
 const WINDOWS_DRIVE_PREFIX_REGEX = /^[a-zA-Z]:/;
+const WINDOWS_DRIVE_RELATIVE_REGEX = /^[a-zA-Z]:(?![\\/])/;
 
 /**
  * Windows UNC ağ yollarını (`\\server\share`, `//server/share`, `\\?\UNC\...`),
- * cihaz ad alanlarını (`\\.\...`), NTFS Alternate Data Streams (`doc.pdf:$DATA`)
- * ve null/kontrol karakterlerini kesin olarak reddeder.
+ * NT nesne yöneticisi öneklerini (`\??\...`), cihaz ad alanlarını (`\\.\...`),
+ * sürücü-göreli belirsiz yolları (`C:file.txt`), NTFS Alternate Data Streams
+ * (`doc.pdf:$DATA`) ve null/kontrol karakterlerini kesin olarak reddeder.
  */
 export function assertLocalSafeFilePath(rawPath: string): void {
   if (typeof rawPath !== 'string' || rawPath.trim().length === 0) {
@@ -252,6 +288,13 @@ export function assertLocalSafeFilePath(rawPath: string): void {
     throw new KilitDocError(
       'INVALID_FILE_PATH',
       'Ağ (UNC) veya cihaz ad alanı yolları güvenlik gereği kabul edilmez.',
+    );
+  }
+
+  if (WINDOWS_DRIVE_RELATIVE_REGEX.test(rawPath)) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'Sürücü-göreli belirsiz Windows dosya yolları güvenlik gereği kabul edilmez.',
     );
   }
 
@@ -586,8 +629,8 @@ export function sanitizeOutputFileName(
     return `${safeFallbackBase}${safeFallbackExt}`;
   }
 
-  // Null byte ve kontrol karakterlerini temizle
-  const withoutControls = stripControlChars(rawName);
+  // Null byte, kontrol karakterleri ve macOS/iOS NFD ayrışmış Unicode adlarını NFC'ye normalize et
+  const withoutControls = stripControlChars(rawName).normalize('NFC');
 
   // Hem Windows (\) hem POSIX (/) yol ayırıcılarını dikkate alarak son segmenti al
   const winBase = path.win32.basename(withoutControls);
@@ -655,7 +698,7 @@ export function sanitizeDecryptedFileName(
   fallbackExt = '',
 ): string {
   const sanitized = sanitizeOutputFileName(rawName, fallbackBase, fallbackExt);
-  const ext = path.posix.extname(sanitized).toLowerCase();
+  const ext = path.posix.extname(sanitized).normalize('NFKC').toLowerCase();
   if (DANGEROUS_DECRYPT_OUTPUT_EXTENSIONS.has(ext)) {
     const suffix = '.blocked.txt';
     const allowedLen = Math.max(1, MAX_OUTPUT_FILENAME_LENGTH - suffix.length);

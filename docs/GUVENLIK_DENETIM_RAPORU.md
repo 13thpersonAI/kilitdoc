@@ -71,7 +71,24 @@ Ayrıca **NIST SP 800-22 yaklaşımıyla** (`tests/standards-audit.test.ts` §2)
 
 ---
 
-## 5. Bilinen ve Kabul Edilen Tehdit Modeli Sınırları
+## 5. Tur 3 — Çoklu Platform (iOS / Android / Windows), Sanal Ortam & Sunucu Saldırı Simülasyonu (`SEC-15..SEC-18`)
+
+| ID | Şiddet | Bileşen / Dosya | Risk / Saldırı Senaryosu | Uygulanan Düzeltme | Doğrulama |
+| :---: | :---: | :--- | :--- | :--- | :--- |
+| **SEC-15** | **Yüksek** | `src/core/fileHandler.ts`, `src/ui/offline-decryptor/decryptor.ts` | Android (`.apk`, `.xapk`, `.aab`), iOS/macOS (`.mobileconfig`, `.ipa`, `.webloc`, `.command`), Linux/sunucu (`.desktop`, `.appimage`, `.deb`, `.py`, `.php`) uzantıları, NFKC tam-genişlikli uzantı taklitleri (`.ｅｘｅ`, `.ａｐｋ`), NFD Türkçe dosya adları ve Windows `\??\` / sürücü-göreli (`C:gizli.txt`) yollar | Mobil + sunucu uzantıları tehlikeli listeye eklendi, `normalize('NFC')` ve `normalize('NFKC')` uzantı kontrolü ile `.blocked.txt` nötralizasyonu sağlandı; `\??\` ve sürücü-göreli yollar `INVALID_FILE_PATH` ile reddedildi | `tests/cross-platform-attack-sim.test.ts` Protokol A/B/C/D |
+| **SEC-16** | **Yüksek** | `src/ui/offline-decryptor/decryptor.ts` | Sunucu/WebView içinde `<iframe>` Clickjacking, Reverse-Tabnabbing (`window.opener`), kısıtlı iOS `WKWebView`/HTTP bağlamında `crypto.subtle` yokluğu, iOS Safari BFCache (`pagehide`) veri kalıntısı ve mobil RAM baskısı | `self !== top` (ve cross-origin `SecurityError`) durumunda sert form kilidi, `window.opener = null`, `data-hosted-origin="true"` işaretlemesi, erken WebCrypto kilidi, `importKey` sonrası anlık `zeroizeBytes(derivedKey)`, Blob öncesi `kdocBytes` sıfırlama, `pagehide` tam temizliği (şifre + başarı metni + `revokeObjectURL`) ve iOS uyumlu 5 sn URL iptal penceresi | `tests/cross-platform-attack-sim.test.ts` Protokol B/C/D |
+| **SEC-17** | **Orta** | `src/main/security.ts`, `src/main/index.ts` | Paketli üretim sürümünde debugger/preload/sandbox atlatma bayrakları (`--inspect`, `--remote-debugging-port`, `--disable-web-security`, `--no-sandbox`, `NODE_OPTIONS`, `ELECTRON_RUN_AS_NODE`, `NODE_EXTRA_CA_CERTS`) | `detectDangerousRuntimeFlags` üretimde (`app.isPackaged === true`) riskli bayrak/ortam değişkeni algıladığında `app.exit(1)` ile güvenli kapanır | `tests/cross-platform-attack-sim.test.ts` Protokol A |
+| **SEC-18** | **Orta** | `src/main/security.ts`, `src/main/index.ts` | Chromium DNS prefetch / WebRTC / speculative preconnect üzerinden olası alan adı sızıntısı | Üretimde `app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')` ile DNS çözümleyici seviyesinde sıfır-ağ kilidi | `tests/cross-platform-attack-sim.test.ts` Protokol A |
+
+### Platform Bazlı Tehdit & Savunma Özeti
+- **Windows (Masaüstü / VM / RDP):** DWM ekran görüntüsü koruması (`setContentProtection`), `ApprovedPathRegistry`, UNC/ADS/`\??\`/sürücü-göreli yol engeli, üretimde DNS + debugger/env kilidi.
+- **iOS (Safari / WKWebView / AirDrop / Files):** `.mobileconfig`/`.ipa`/`.webloc`/NFKC engeli, NFD→NFC normalizasyonu, kısıtlı WebView'de erken `SubtleCrypto` kilidi, BFCache (`pagehide`) şifre + SHA-256 + Blob URL temizliği.
+- **Android (Chrome / WebView):** `.apk`/`.apks`/`.xapk`/`.aab`/`.dex`/NFKC engeli, MIME beyaz listesi, tarayıcı tarafında artan brute-force gecikmesi (`500→1500→3000→5000 ms`), erken bellek sıfırlama.
+- **Sunucu & Sanal Ortam (HTTP / Docker / Multi-Tenant VM):** Clickjacking `<iframe>` sert kilidi, Reverse-Tabnabbing (`window.opener = null`), Linux/sunucu çalıştırılabilir nötralizasyonu, 12-paralel KDF sel (flood) testi (`peakActive <= 2`, taşan istekler anında ret) ve 52 deterministik fuzz mutasyonu (%0 çökme, %0 yanlış kabul).
+
+---
+
+## 6. Bilinen ve Kabul Edilen Tehdit Modeli Sınırları
 
 Kriptografi ve uygulama yalıtımı tam olsa da aşağıdaki dış etmenler tasarım gereği herhangi bir yerel yazılımın tek başına engelleyemeyeceği sınırlardır:
 1. **Aktif İşletim Sistemi Zararlıları (Keylogger / Rootkit):** Güvenilmeyen, virüslü bir cihazda klavye girişleri veya açık belgenin kendisi işletim sistemi seviyesinde izlenebilir.

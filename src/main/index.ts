@@ -18,8 +18,10 @@ import { registerIpcHandlers } from './ipc.js';
 import { RateLimiter } from './rateLimiter.js';
 import {
   buildContentSecurityPolicy,
+  detectDangerousRuntimeFlags,
   isAllowedNavigationUrl,
   isAllowedRequestUrl,
+  PRODUCTION_DNS_LOCK_SWITCH,
   resolveLoopbackDevOrigin,
 } from './security.js';
 
@@ -228,6 +230,20 @@ app.on('will-quit', () => {
     clipboard.clear();
   }
 });
+
+if (
+  app.isPackaged &&
+  detectDangerousRuntimeFlags(process.argv, process.env, true).length > 0
+) {
+  app.exit(1);
+}
+
+if (getDevOrigin() === null) {
+  app.commandLine.appendSwitch(
+    'host-resolver-rules',
+    PRODUCTION_DNS_LOCK_SWITCH,
+  );
+}
 
 app.enableSandbox();
 

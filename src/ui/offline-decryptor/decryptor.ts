@@ -32,6 +32,14 @@ const DANGEROUS_DOWNLOAD_EXTENSIONS: ReadonlySet<string> = new Set([
   '.lnk', '.url', '.inf', '.scf', '.cpl', '.chm', '.iso', '.img',
   '.vhd', '.vhdx', '.html', '.htm', '.xhtml', '.svg', '.svgz',
   '.xml', '.mht', '.mhtml', '.xsl', '.xslt', '.ps1xml', '.gadget', '.sct',
+  // Android
+  '.apk', '.apks', '.apkm', '.xapk', '.aab', '.dex',
+  // iOS / macOS
+  '.ipa', '.mobileconfig', '.provisionprofile', '.command', '.terminal',
+  '.action', '.workflow', '.scpt', '.applescript', '.webloc', '.inetloc',
+  // Linux / Sunucu / Çapraz-Platform
+  '.desktop', '.appimage', '.deb', '.rpm', '.run',
+  '.py', '.pyw', '.rb', '.pl', '.php', '.asp', '.aspx', '.jsp', '.swf',
 ]);
 
 function resolveSafeDownloadMimeType(mimeType: string): string {
@@ -431,7 +439,7 @@ export function sanitizeDownloadFileName(
     return `cozulen-belge${safeFallbackExt}`;
   }
 
-  const withoutControls = stripControlChars(rawName);
+  const withoutControls = stripControlChars(rawName).normalize('NFC');
   const segments = withoutControls.split(/[/\\]+/);
   const base = segments[segments.length - 1] ?? '';
 
@@ -476,7 +484,7 @@ export function sanitizeDownloadFileName(
     result = `${trimmedStem}${finalExt}`;
   }
 
-  if (DANGEROUS_DOWNLOAD_EXTENSIONS.has(finalExt.toLowerCase())) {
+  if (DANGEROUS_DOWNLOAD_EXTENSIONS.has(finalExt.normalize('NFKC').toLowerCase())) {
     const suffix = '.blocked.txt';
     const allowedLen = Math.max(1, MAX_DOWNLOAD_FILENAME_LENGTH - suffix.length);
     const trimmed =
@@ -571,6 +579,9 @@ export async function decryptKdocInBrowser(
       false,
       ['decrypt'],
     );
+    // iOS/Android RAM baskısı ve heap ömrünü kısaltmak için ham anahtar baytlarını anında sıfırla
+    zeroizeBytes(derivedKey);
+    derivedKey = null;
 
     let decryptedBuffer: ArrayBuffer;
     try {
@@ -796,9 +807,11 @@ export function initOfflineDecryptor(): void {
   }
 
   let isBusy = false;
+  let isHardLocked = false;
   let showKey = false;
   let consecutiveFailures = 0;
   let nextAttemptAllowedAt = 0;
+  let activeDownloadUrl: string | null = null;
 
   const sleepMs = (ms: number): Promise<void> =>
     new Promise((resolve) => {
@@ -809,10 +822,109 @@ export function initOfflineDecryptor(): void {
       timerFn(resolve, ms);
     });
 
+  const setHidden = (el: HTMLElement | null, hidden: boolean): void => {
+    if (!el) {
+      return;
+    }
+    el.hidden = hidden;
+  };
+
+  const showError = (message: string): void => {
+    setHidden(successBoxEl, true);
+    if (errorMsgEl) {
+      errorMsgEl.textContent = message;
+    }
+    setHidden(errorBoxEl, false);
+  };
+
+  const lockFormWithError = (message: string): void => {
+    isHardLocked = true;
+    keyInputEl.value = '';
+    keyInputEl.disabled = true;
+    if (autoCleanEl) {
+      autoCleanEl.disabled = true;
+    }
+    if (toggleBtnEl) {
+      toggleBtnEl.disabled = true;
+    }
+    submitBtnEl.disabled = true;
+    showError(message);
+  };
+
+  // Reverse-tabnabbing savunması
+  try {
+    if (typeof window !== 'undefined' && 'opener' in window && window.opener) {
+      window.opener = null;
+    }
+  } catch {
+    // Çapraz-köken kısıtlamalarında sessizce yok say
+  }
+
+  // Clickjacking / iframe engeli (Sunucu & Mobil WebView)
+  let isFramed = false;
+  try {
+    if (
+      typeof window !== 'undefined' &&
+      window.top &&
+      window.self &&
+      window.self !== window.top
+    ) {
+      isFramed = true;
+    }
+  } catch {
+    isFramed = true;
+  }
+
+  if (isFramed) {
+    lockFormWithError(
+      'Güvenlik uyarısı: Bu şifreli paket bir çerçeve (iframe) içinde çalıştırılamaz. Lütfen dosyayı doğrudan cihazınızda bağımsız sekmede açın.',
+    );
+    return;
+  }
+
+  // Web sunucu barındırma işaretlemesi (HTTP/HTTPS)
+  try {
+    const protocol =
+      typeof window !== 'undefined' && window.location
+        ? window.location.protocol
+        : '';
+    if (protocol === 'http:' || protocol === 'https:') {
+      formEl.setAttribute('data-hosted-origin', 'true');
+    }
+  } catch {
+    // Yok say
+  }
+
+  // iOS WKWebView / Android WebView / güvensiz HTTP bağlamında erken WebCrypto kilidi
+  if (!globalThis.crypto?.subtle) {
+    lockFormWithError(
+      'Güvenlik uyarısı: Bu tarayıcı bağlamında Web Crypto API (SubtleCrypto) kullanılamıyor (ör. şifresiz HTTP sunucu veya kısıtlı uygulama içi WebView). Lütfen dosyayı cihazınıza indirip Safari, Chrome veya KilitDoc ile yerel olarak açın.',
+    );
+    return;
+  }
+
   const wipeKeyFieldOnUnload = (): void => {
     keyInputEl.value = '';
     showKey = false;
     keyInputEl.type = 'password';
+    if (activeDownloadUrl) {
+      try {
+        URL.revokeObjectURL(activeDownloadUrl);
+      } catch {
+        // Yok say
+      }
+      activeDownloadUrl = null;
+    }
+    if (successNameEl) {
+      successNameEl.textContent = '';
+    }
+    if (successMetaEl) {
+      successMetaEl.textContent = '';
+    }
+    if (successShaEl) {
+      successShaEl.textContent = '';
+    }
+    setHidden(successBoxEl, true);
   };
 
   if (
@@ -822,13 +934,6 @@ export function initOfflineDecryptor(): void {
     window.addEventListener('beforeunload', wipeKeyFieldOnUnload);
     window.addEventListener('pagehide', wipeKeyFieldOnUnload);
   }
-
-  const setHidden = (el: HTMLElement | null, hidden: boolean): void => {
-    if (!el) {
-      return;
-    }
-    el.hidden = hidden;
-  };
 
   const getEffectiveKey = (): string => {
     const shouldClean = autoCleanEl ? autoCleanEl.checked : true;
@@ -844,7 +949,7 @@ export function initOfflineDecryptor(): void {
       charBadgeEl.dataset['state'] =
         cleaned.length === 0 ? 'empty' : valid ? 'valid' : 'short';
     }
-    submitBtnEl.disabled = isBusy || !valid;
+    submitBtnEl.disabled = isBusy || isHardLocked || !valid;
   };
 
   const setProgress = (percent: number, label: string): void => {
@@ -855,14 +960,6 @@ export function initOfflineDecryptor(): void {
     if (progressLabelEl) {
       progressLabelEl.textContent = label;
     }
-  };
-
-  const showError = (message: string): void => {
-    setHidden(successBoxEl, true);
-    if (errorMsgEl) {
-      errorMsgEl.textContent = message;
-    }
-    setHidden(errorBoxEl, false);
   };
 
   const hideFeedback = (): void => {
@@ -912,7 +1009,7 @@ export function initOfflineDecryptor(): void {
 
   formEl.addEventListener('submit', (event: SubmitEvent) => {
     event.preventDefault();
-    if (isBusy) {
+    if (isBusy || isHardLocked) {
       return;
     }
 
@@ -965,6 +1062,9 @@ export function initOfflineDecryptor(): void {
         });
         consecutiveFailures = 0;
         nextAttemptAllowedAt = 0;
+        // Mobil cihaz RAM tasarrufu: şifreli kopyayı Blob öncesinde hemen sıfırla
+        zeroizeBytes(kdocBytes);
+        kdocBytes = null;
 
         plaintext = result.plaintext;
         setProgress(92, 'Bütünlük doğrulandı, belge indiriliyor…');
@@ -973,6 +1073,7 @@ export function initOfflineDecryptor(): void {
           type: resolveSafeDownloadMimeType(result.metadata.mimeType),
         });
         const downloadUrl = URL.createObjectURL(blob);
+        activeDownloadUrl = downloadUrl;
 
         try {
           const anchor = document.createElement('a');
@@ -985,8 +1086,11 @@ export function initOfflineDecryptor(): void {
           anchor.remove();
         } finally {
           window.setTimeout(() => {
+            if (activeDownloadUrl === downloadUrl) {
+              activeDownloadUrl = null;
+            }
             URL.revokeObjectURL(downloadUrl);
-          }, 500);
+          }, 5000);
         }
 
         // Başarıda hassas anahtar giriş alanını temizle ve onay kartını göster

@@ -4,6 +4,69 @@ import { fileURLToPath } from 'node:url';
 export const PRODUCTION_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
 
+export const PRODUCTION_DNS_LOCK_SWITCH =
+  'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1' as const;
+
+const DANGEROUS_PACKAGED_CLI_FLAGS: readonly string[] = [
+  '--inspect',
+  '--inspect-brk',
+  '--inspect-port',
+  '--remote-debugging-port',
+  '--remote-debugging-pipe',
+  '--disable-web-security',
+  '--allow-file-access-from-files',
+  '--ignore-certificate-errors',
+  '--disable-site-isolation-trials',
+  '--no-sandbox',
+  '--disable-sandbox',
+];
+
+const DANGEROUS_PACKAGED_ENV_VARS: readonly string[] = [
+  'NODE_OPTIONS',
+  'ELECTRON_RUN_AS_NODE',
+  'ELECTRON_NO_ASAR',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'NODE_TLS_REJECT_UNAUTHORIZED',
+];
+
+/**
+ * Paketli üretim sürümünde debugger, preload enjeksiyonu veya sandbox/TLS atlatma
+ * amaçlı tehlikeli komut satırı bayraklarını ve ortam değişkenlerini tespit eder.
+ * Yalnızca isimleri döndürür (hassas değerleri asla sızdırmaz).
+ */
+export function detectDangerousRuntimeFlags(
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+  isPackaged: boolean,
+): string[] {
+  if (!isPackaged) {
+    return [];
+  }
+
+  const findings: string[] = [];
+
+  for (const rawArg of argv) {
+    const normalizedArg = rawArg.trim().toLowerCase();
+    for (const flag of DANGEROUS_PACKAGED_CLI_FLAGS) {
+      if (normalizedArg === flag || normalizedArg.startsWith(`${flag}=`)) {
+        if (!findings.includes(flag)) {
+          findings.push(flag);
+        }
+      }
+    }
+  }
+
+  for (const envName of DANGEROUS_PACKAGED_ENV_VARS) {
+    const value = env[envName];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      findings.push(envName);
+    }
+  }
+
+  return findings;
+}
+
 const LOOPBACK_DEV_ORIGIN_PATTERN = /^http:\/\/127\.0\.0\.1:(\d{2,5})$/;
 const ALLOWED_DATA_IMAGE_URL_PATTERN =
   /^data:image\/(?:png|jpeg|webp|svg\+xml)(?:;charset=utf-8)?(?:;base64)?,/i;
