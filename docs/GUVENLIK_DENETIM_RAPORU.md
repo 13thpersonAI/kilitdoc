@@ -111,7 +111,30 @@ Tüm kaynak, betik ve yapılandırma dosyaları (`src/core/*`, `src/main/*`, `sr
 
 ---
 
-## 7. Bilinen ve Kabul Edilen Tehdit Modeli Sınırları
+## 7. Devasa Senaryo Ağı & Canlı Electron `45.7.0` (BoringSSL) E2E Savaş Testi
+
+### 7.1 `tests/mega-scenario-network.test.ts` Özeti
+- **Ağ 1 (7 Belge Formatı × Tüm Kripto Modları, Gerçek Disk I/O):** `.pdf`, `.docx`, `.doc`, `.rtf`, `.txt`, `.md`, `.csv` belgelerinin tamamı **v1 AES-256-GCM**, **v2 Çift Kaskad + PADME**, **v2 Çift Kaskad + PADME + 512-bit Keyfile 2FA** ve **çevrimdışı `.kdoc.html`** (hem masaüstü hem tarayıcı çözücü) modlarında bayt-bayt doğrulandı; `19 B` `.txt` ve `~3.5 KB` `.pdf` dosyalarının PADME sonrası boyutlarının eşit olduğu kanıtlandı.
+- **Ağ 2 (MITM & Kanal Müdahalesi):** Key-swap (`A↔B`), sürüm düşürme (`v2→v1`), KDF maliyet sahteciliği (`t` değişimi + `4 GiB` DoS), HTML çift-payload/enjeksiyon, silahlandırılmış dosya adları (BiDi/traversal/NFKC/mobil/sunucu) ve Keyfile 2FA oracle saldırıları %100 reddedildi.
+- **Ağ 3 (Stres & Fırtına):**
+  - **254 deterministik ikili saldırı mutasyonu** (`70` kesme + `54` başlık baytı + `60` ciphertext/tag + `70` yapısal/DoS/rastgele) → **254/254 ret, 0 çökme, 0 yanlış kabul**.
+  - **20-paralel IPC brute-force/OOM sel fırtınası** → tüm saldırılar reddedildi, fırtına sonrası her iki belge doğru anahtarıyla açıldı.
+  - **View-Once kasa kuşatması (50 oturum + 20 sahte ID)** → en fazla 16 aktif oturum, tüm tahliye edilen tamponlar `0x00`.
+  - **2.000 CSPRNG anahtar stresi** (4 profil × 4 uzunluk × 125) → **0 çakışma**.
+
+### 7.2 Gerçek Canlı Electron `45.7.0` (`Node v24.23.0`, BoringSSL) Savaş Testi Ölçümleri
+| Kontrol / Canlı İşlem | Sonuç | Ölçülen Süre |
+| :--- | :---: | :---: |
+| Canlı `6/6` KAT Self-Test (`runCryptoSelfTest`) | **6/6 Geçti** | `296.53 ms` |
+| PDF — Paranoid (`256 MiB`, `t=4`) + Çift Kaskad + PADME + 512-bit Keyfile 2FA | **Bayt-Bayt Eşleşti** | Mühür: `2857.76 ms` / Açma: `2808.64 ms` |
+| DOCX — Yüksek (`128 MiB`, `t=3`) + Çift Kaskad + PADME | **Bayt-Bayt Eşleşti** | Mühür: `1021.44 ms` / Açma: `1025.67 ms` |
+| TXT — Standart (`64 MiB`, `t=3`) + Çevrimdışı `.kdoc.html` | **Bayt-Bayt Eşleşti** | Mühür: `525.10 ms` / Açma: `525.65 ms` |
+| Adli disk taraması (ham anahtar, `SHA-256(key)`, orijinal ad) | **0 Bayt Sızıntı** | — |
+| Canlı saldırı sondaları (tahrifat, eksik/bozuk keyfile, yanlış şifre, UNC, ADS, sürücü-göreli, PDF polyglot) | **8/8 Engellendi** | — |
+
+---
+
+## 8. Bilinen ve Kabul Edilen Tehdit Modeli Sınırları
 
 Kriptografi ve uygulama yalıtımı tam olsa da aşağıdaki dış etmenler tasarım gereği herhangi bir yerel yazılımın tek başına engelleyemeyeceği sınırlardır:
 1. **Aktif İşletim Sistemi Zararlıları (Keylogger / Rootkit):** Güvenilmeyen, virüslü bir cihazda klavye girişleri veya açık belgenin kendisi işletim sistemi seviyesinde izlenebilir.
