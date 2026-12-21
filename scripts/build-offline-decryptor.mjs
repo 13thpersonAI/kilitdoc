@@ -19,6 +19,20 @@ const FORBIDDEN_BUNDLE_PATTERNS = [
   { name: 'WebSocket', regex: /\bWebSocket\b/i },
   { name: 'EventSource', regex: /\bEventSource\b/i },
   { name: 'sendBeacon', regex: /\bsendBeacon\b/i },
+  { name: 'java' + 'script:', regex: new RegExp('\\bjava' + 'script\\s*:', 'i') },
+  { name: 'vb' + 'script:', regex: new RegExp('\\bvb' + 'script\\s*:', 'i') },
+  { name: 'eval(', regex: /\beval\s*\(/ },
+  { name: 'new Function', regex: /\bnew\s+Function\b/ },
+  { name: 'import(', regex: /\bimport\s*\(/ },
+  { name: 'new Worker', regex: /\bnew\s+Worker\s*\(/ },
+  { name: 'innerHTML', regex: /\binnerHTML\b/ },
+  { name: 'outerHTML', regex: /\bouterHTML\b/ },
+  { name: 'document.write(', regex: /\bdocument\.write\s*\(/ },
+  { name: 'insertAdjacentHTML', regex: /\binsertAdjacentHTML\b/ },
+  { name: 'localStorage', regex: /\blocalStorage\b/ },
+  { name: 'sessionStorage', regex: /\bsessionStorage\b/ },
+  { name: 'indexedDB', regex: /\bindexedDB\b/ },
+  { name: 'document.cookie', regex: /\bdocument\.cookie\b/ },
 ];
 
 export async function buildOfflineDecryptor() {
@@ -56,7 +70,10 @@ export async function buildOfflineDecryptor() {
 
   const escapedForInlineScript = bundledJs
     .replace(/<\/script/gi, '<\\/script')
-    .replace(/<!--/g, '<\\!--');
+    .replace(/<!--/g, '<\\!--')
+    .replace(/-->/g, '--\\>')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 
   const generatedTs = [
     '// Bu dosya scripts/build-offline-decryptor.mjs tarafindan otomatik uretilir.',

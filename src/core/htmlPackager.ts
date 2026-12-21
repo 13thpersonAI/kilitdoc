@@ -40,6 +40,16 @@ const FORBIDDEN_OFFLINE_HTML_PATTERNS: ReadonlyArray<{
   { name: 'meta-refresh', regex: /<meta\b[^>]+http-equiv\s*=\s*["']?refresh\b/i },
   { name: 'dynamic-import', regex: /\bimport\s*\(/ },
   { name: 'web-worker', regex: /\bnew\s+Worker\s*\(/ },
+  { name: 'eval-call', regex: /\beval\s*\(/ },
+  { name: 'new-function', regex: /\bnew\s+Function\b/ },
+  { name: 'inner-html', regex: /\binnerHTML\b/ },
+  { name: 'outer-html', regex: /\bouterHTML\b/ },
+  { name: 'document-write', regex: /\bdocument\.write\s*\(/ },
+  { name: 'insert-adjacent-html', regex: /\binsertAdjacentHTML\b/ },
+  { name: 'local-storage', regex: /\blocalStorage\b/ },
+  { name: 'session-storage', regex: /\bsessionStorage\b/ },
+  { name: 'indexed-db', regex: /\bindexedDB\b/ },
+  { name: 'document-cookie', regex: /\bdocument\.cookie\b/ },
 ];
 
 function wrapBase64Lines(base64: string, lineLength = 76): string {

@@ -364,10 +364,15 @@ function packInnerPayload(
   metadataInput: KdocDocumentMetadataInput,
 ): { readonly innerPayload: Buffer; readonly metadata: KdocDocumentMetadata } {
   const originalName = metadataInput.originalName;
-  if (typeof originalName !== 'string' || originalName.trim().length === 0) {
+  if (
+    typeof originalName !== 'string' ||
+    originalName.trim().length === 0 ||
+    originalName.includes('\0') ||
+    originalName.length > 1024
+  ) {
     throw new KilitDocError(
       'INVALID_FORMAT',
-      'Üst veri için geçerli bir orijinal dosya adı gereklidir.',
+      'Üst veri dosya adı geçersiz karakter içeriyor veya çok uzun.',
     );
   }
 

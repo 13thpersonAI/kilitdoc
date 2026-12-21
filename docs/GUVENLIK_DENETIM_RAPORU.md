@@ -88,7 +88,30 @@ Ayrıca **NIST SP 800-22 yaklaşımıyla** (`tests/standards-audit.test.ts` §2)
 
 ---
 
-## 6. Bilinen ve Kabul Edilen Tehdit Modeli Sınırları
+## 6. Tur 4 — Nihai Kapanış Sertleştirmeleri (`SEC-19..SEC-22`) & %100 Kod Tabanı Onayı
+
+| ID | Şiddet | Bileşen / Dosya | Risk / Saldırı Senaryosu | Uygulanan Düzeltme | Doğrulama |
+| :---: | :---: | :--- | :--- | :--- | :--- |
+| **SEC-19** | **Orta** | `src/shared/qrMatrix.ts` | QR kod matrisi üretimi sırasında View-Once anahtarının UTF-8 baytları, bit dizisi ve Reed-Solomon EC bloklarının bellekten sıfırlanmaması | `payload`, `dataCodewords`, `interleaved`, `bits` ve `ecBlocks` tamponları `finally` bloklarında `fill(0)` ile sıfırlandı | `tests/cross-platform-attack-sim.test.ts` Protokol F |
+| **SEC-20** | **Orta** | `src/main/ipc.ts`, `src/main/clipboardGuard.ts` | Non-plain prototipli IPC nesnelerinin (`Date`, `Map`, özel sınıf) kabulü, sürükle-bırak kaydında symlink/dizin onayı ve geçici OS pano kilidi (UAC/ekran kilidi) nedeniyle otomatik temizlemenin iptal olması | `Object.getPrototypeOf` sıkı plain-object doğrulaması, `INTERNAL_REGISTER_DROPPED_FILE` içinde `lstatSync` symlink/dizin reddi ve `ClipboardGuard` geçici kilit hatasında 3×1 sn yeniden deneme mekanizması | `tests/cross-platform-attack-sim.test.ts` Protokol F |
+| **SEC-21** | **Orta** | `scripts/build-offline-decryptor.mjs`, `src/core/htmlPackager.ts` | Derleme veya çalışma zamanında çevrimdışı `.kdoc.html` paketine dinamik kod (`eval`, `new Function`), DOM XSS yutakları (`innerHTML`, `outerHTML`, `document.write`, `insertAdjacentHTML`) veya kalıcı tarayıcı depolama (`localStorage`, `sessionStorage`, `indexedDB`, `document.cookie`) sızması | Çift katmanlı (derleme + runtime) yasaklı desen kontrolü ve `-->`/`\u2028`/`\u2029` satır içi kaçışlarının her iki katmanda eşitlenmesi | `tests/cross-platform-attack-sim.test.ts` Protokol F |
+| **SEC-22** | **Düşük** | `src/main/security.ts`, `src/ui/index.html`, `src/core/container.ts`, `src/ui/components/EncryptView.tsx` | Açık `worker-src`/`child-src`/`frame-src`/`media-src` CSP direktiflerinin eksikliği, üst veride null/aşırı uzun dosya adı ve pencere yenileme/kapanışında aktif View-Once oturumunun renderer tarafında erken silinmemesi | Tüm CSP katmanlarına `worker-src 'none'; child-src 'none'; frame-src 'none'; media-src 'none'` eklendi; `packInnerPayload` `\0` / `>1024` reddi ve `EncryptView` `beforeunload`/`pagehide` View-Once imha kancası eklendi | `tests/cross-platform-attack-sim.test.ts` Protokol F |
+
+### %100 Kod Tabanı Kapsam Onayı (46/46 Dosya — 22/22 Bulgu Kapalı)
+
+Tüm kaynak, betik ve yapılandırma dosyaları (`src/core/*`, `src/main/*`, `src/shared/*`, `src/ui/*`, `scripts/*`, `package.json`, `tsconfig*.json`, `vite.config.ts`, `eslint.config.js`) 8 güvenlik alanında eksiksiz taranmış ve **açık kritik/yüksek/orta/düşük bulgu kalmamıştır**:
+1. **Kriptografi & Format:** NIST SP 800-38D, RFC 9106, RFC 8439, RFC 5869, Adli Key-Non-Existence, Shannon >7.95, IND-CPA, PADME, Keyfile 2FA.
+2. **Bellek & Yaşam Döngüsü:** `zeroize`, View-Once 16-oturum sınırı, QR ara tampon sıfırlama, `ClipboardGuard` yeniden denemeli temizleme, `pagehide`/`beforeunload` silme.
+3. **IPC & Yetkilendirme:** `assertTrustedIpcEvent` (main-frame), `ApprovedPathRegistry`, `lstatSync` drop kontrolü, sıkı prototip kontrolü, global semafor + seri kuyruk.
+4. **Dosya Sistemi (NTFS/POSIX):** UNC/`\\?\`/`\\.\`/`\??\`/sürücü-göreli/ADS/symlink/TOCTOU `dev+ino`/büyüyen dosya OOM/self-overwrite/PDF polyglot/NFC-NFKC.
+5. **Electron & Ağ Yalıtımı:** `contextIsolation`, `sandbox`, `enableSandbox`, `nodeIntegration: false`, DNS kilidi (`host-resolver-rules`), üretim CSP (`worker/child/frame/media: 'none'`), `will-download`/`will-frame-navigate`/debugger/env kilidi.
+6. **Çevrimdışı `.kdoc.html` & Mobil (iOS/Android):** `<iframe>` Clickjacking kilidi, Reverse-Tabnabbing, erken `SubtleCrypto` kilidi, BFCache temizliği, Base64 116 MiB sınırı, çift katmanlı XSS/depolama/eval yasağı, mobil uzantı kara listesi.
+7. **Saldırı Simülasyonu & Fuzzing:** 52 deterministik mutasyon (%0 çökme, %0 yanlış kabul), 12-paralel KDF sel testi, 3-hatalı Android brute-force testi, iOS WKWebView & BFCache simülasyonları.
+8. **Tedarik Zinciri & Gizlilik:** `npm.cmd audit` 0 açık, kilitli sürümler (`^`/`~` yok), kaynak haritaları kapalı (`sourcemap: false`), PII/secret taraması 0 eşleşme.
+
+---
+
+## 7. Bilinen ve Kabul Edilen Tehdit Modeli Sınırları
 
 Kriptografi ve uygulama yalıtımı tam olsa da aşağıdaki dış etmenler tasarım gereği herhangi bir yerel yazılımın tek başına engelleyemeyeceği sınırlardır:
 1. **Aktif İşletim Sistemi Zararlıları (Keylogger / Rootkit):** Güvenilmeyen, virüslü bir cihazda klavye girişleri veya açık belgenin kendisi işletim sistemi seviyesinde izlenebilir.

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const PRODUCTION_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; worker-src 'none'; child-src 'none'; frame-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
 
 export const PRODUCTION_DNS_LOCK_SWITCH =
   'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1' as const;
@@ -168,6 +168,10 @@ export function buildContentSecurityPolicy(devOrigin: string | null): string {
     `img-src 'self' ${devOrigin} data:`,
     `font-src 'self' ${devOrigin}`,
     `connect-src ${devOrigin} ${wsOrigin}`,
+    "worker-src 'none'",
+    "child-src 'none'",
+    "frame-src 'none'",
+    "media-src 'none'",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",

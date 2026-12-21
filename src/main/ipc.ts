@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
@@ -159,7 +160,11 @@ export interface RegisterIpcHandlersDeps {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
 }
 
 function validateOptionalOperationId(raw: unknown): string | undefined {
@@ -677,6 +682,11 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         try {
           assertEventSender(event);
           const validatedPath = validateRawFilePath(rawPath);
+          const dropStats = fsSync.lstatSync(path.resolve(validatedPath));
+          if (dropStats.isSymbolicLink() || !dropStats.isFile()) {
+            event.returnValue = false;
+            return;
+          }
           approvedPaths.approve(validatedPath);
           event.returnValue = true;
         } catch {

@@ -82,6 +82,32 @@ export function EncryptView({
   } | null>(null);
 
   const activeOperationIdRef = useRef<string | null>(null);
+  const viewOnceSessionRef = useRef<ActiveViewOnceSession | null>(null);
+
+  useEffect(() => {
+    viewOnceSessionRef.current = viewOnceSession;
+  }, [viewOnceSession]);
+
+  // Pencere/sayfa kapanırken aktif View-Once oturumu varsa savunma amaçlı yok et
+  useEffect(() => {
+    const destroyActiveViewOnce = (): void => {
+      const current = viewOnceSessionRef.current;
+      if (!current) {
+        return;
+      }
+      viewOnceSessionRef.current = null;
+      void window.kilitdoc
+        ?.confirmKeyViewed({ sessionId: current.sessionId })
+        .catch(() => undefined);
+      setViewOnceSession(null);
+    };
+    window.addEventListener('beforeunload', destroyActiveViewOnce);
+    window.addEventListener('pagehide', destroyActiveViewOnce);
+    return () => {
+      window.removeEventListener('beforeunload', destroyActiveViewOnce);
+      window.removeEventListener('pagehide', destroyActiveViewOnce);
+    };
+  }, []);
 
   // İşlem sürerken veya şifre penceresi açıkken sekme geçişini kilitle
   useEffect(() => {

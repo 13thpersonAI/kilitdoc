@@ -1,9 +1,15 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import vm from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import type { IpcMainEvent } from 'electron';
+import { describe, expect, it, vi } from 'vitest';
 import {
   KDOC_HEADER_SIZE,
+  ViewOnceKeyManager,
   assertLocalSafeFilePath,
+  assertOfflineHtmlSecurity,
   generateAccessKey,
   openKdoc,
   packageToOfflineHtml,
@@ -12,11 +18,21 @@ import {
   stringToSensitiveBuffer,
   zeroize,
 } from '../src/core/index.js';
+import { ClipboardGuard } from '../src/main/clipboardGuard.js';
+import {
+  ApprovedPathRegistry,
+  registerIpcHandlers,
+  validateDecryptFileRequest,
+  validateEncryptFileRequest,
+} from '../src/main/ipc.js';
 import { RateLimiter } from '../src/main/rateLimiter.js';
 import {
+  PRODUCTION_CSP,
   PRODUCTION_DNS_LOCK_SWITCH,
   detectDangerousRuntimeFlags,
 } from '../src/main/security.js';
+import { IPC_CHANNELS } from '../src/shared/ipc-types.js';
+import { generateQrMatrix } from '../src/shared/qrMatrix.js';
 import {
   decryptKdocInBrowser,
   sanitizeDownloadFileName,
@@ -677,5 +693,194 @@ describe('Ultra Güvenlik Protokolü Tur 3 — iOS, Android, Windows, Sunucu & V
 
       zeroize(keyBuf);
     }, 30_000);
+  });
+
+  describe('Protokol F — Nihai Kapanış Kontrolleri (SEC-19..SEC-22)', () => {
+    it('[SEC-19] generateQrMatrix 16-32 karakterlik anahtarlar için geçerli matris üretir ve >84 baytta RangeError fırlatır', () => {
+      for (const length of [16, 20, 24, 32]) {
+        const key = generateAccessKey({ length }).key;
+        const result = generateQrMatrix(key);
+        expect(result.size).toBeGreaterThanOrEqual(21);
+        expect(result.modules).toHaveLength(result.size);
+        expect(result.modules[0]).toHaveLength(result.size);
+      }
+      expect(() => generateQrMatrix('A'.repeat(85))).toThrow(RangeError);
+    });
+
+    it('[SEC-20] non-plain nesneleri reddeder, drop kayıt defterinde dizinleri reddeder ve ClipboardGuard geçici kilit sonrası yeniden dener', async () => {
+      expect(() => validateEncryptFileRequest(new Date())).toThrow(
+        expect.objectContaining({ code: 'INVALID_IPC_PAYLOAD' }),
+      );
+      expect(() => validateDecryptFileRequest(new Map())).toThrow(
+        expect.objectContaining({ code: 'INVALID_IPC_PAYLOAD' }),
+      );
+
+      // INTERNAL_REGISTER_DROPPED_FILE: dizin -> false, gerçek dosya -> true
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kilitdoc-drop-'));
+      try {
+        const realFile = path.join(tmpDir, 'belge.txt');
+        await fs.writeFile(realFile, 'test', 'utf8');
+        const approvedPaths = new ApprovedPathRegistry();
+        const listeners = new Map<string, (ev: IpcMainEvent, arg: unknown) => void>();
+        const uiEntryUrl =
+          process.platform === 'win32'
+            ? 'file:///C:/app/dist/ui/index.html'
+            : 'file:///app/dist/ui/index.html';
+
+        registerIpcHandlers({
+          ipcMain: {
+            handle: () => undefined,
+            removeHandler: () => undefined,
+            on: (ch, fn) => {
+              listeners.set(ch, fn as (ev: IpcMainEvent, arg: unknown) => void);
+              return undefined as never;
+            },
+            removeAllListeners: () => undefined as never,
+          },
+          dialog: {
+            showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+            showSaveDialog: async () => ({ canceled: true, filePath: '' }),
+          },
+          app: { getVersion: () => '0.2.0' },
+          devOrigin: null,
+          allowedUiEntryUrl: uiEntryUrl,
+          approvedPaths,
+          viewOnceManager: new ViewOnceKeyManager({ sessionTtlMs: 0 }),
+          clipboardGuard: new ClipboardGuard({
+            readText: () => '',
+            writeText: () => undefined,
+          }),
+        });
+
+        const dropHandler = listeners.get(IPC_CHANNELS.INTERNAL_REGISTER_DROPPED_FILE)!;
+        const mainFrame = { url: uiEntryUrl };
+
+        const dirEvent = {
+          senderFrame: mainFrame,
+          sender: { mainFrame },
+          returnValue: undefined as unknown,
+        } as unknown as IpcMainEvent;
+        dropHandler(dirEvent, tmpDir);
+        expect(dirEvent.returnValue).toBe(false);
+        expect(approvedPaths.isApproved(tmpDir)).toBe(false);
+
+        const fileEvent = {
+          senderFrame: mainFrame,
+          sender: { mainFrame },
+          returnValue: undefined as unknown,
+        } as unknown as IpcMainEvent;
+        dropHandler(fileEvent, realFile);
+        expect(fileEvent.returnValue).toBe(true);
+        expect(approvedPaths.isApproved(realFile)).toBe(true);
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+
+      // ClipboardGuard: geçici OS kilit hatasında yeniden deneyip temizler
+      vi.useFakeTimers();
+      try {
+        let clip = '';
+        let readCalls = 0;
+        const guard = new ClipboardGuard({
+          readText: () => {
+            readCalls += 1;
+            if (readCalls === 1) {
+              throw new Error('EBUSY: clipboard locked');
+            }
+            return clip;
+          },
+          writeText: (val: string) => {
+            clip = val;
+          },
+          clear: () => {
+            clip = '';
+          },
+        });
+
+        await guard.copySensitive('SecretKey_1234567890', 5);
+        expect(clip).toBe('SecretKey_1234567890');
+
+        await vi.advanceTimersByTimeAsync(5000);
+        // İlk okuma kilitli olduğu için henüz silinmedi ama armed durumda
+        expect(readCalls).toBe(1);
+        expect(guard.isArmed).toBe(true);
+
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(readCalls).toBe(2);
+        expect(clip).toBe('');
+        expect(guard.isArmed).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('[SEC-21] assertOfflineHtmlSecurity dinamik kod, DOM XSS yutakları ve tarayıcı depolama API kullanımlarını reddeder', async () => {
+      const keyBuf = stringToSensitiveBuffer(generateAccessKey({ length: 20 }).key);
+      try {
+        const sealed = await sealKdoc(
+          Buffer.from('sec21'),
+          { originalName: 's21.txt', extension: '.txt', mimeType: 'text/plain' },
+          keyBuf,
+          { kdfParams: FAST_KDF },
+        );
+        const baseHtml = packageToOfflineHtml(sealed.container);
+        assertOfflineHtmlSecurity(baseHtml);
+
+        const forbiddenSnippets = [
+          'ev' + 'al("1")',
+          'new ' + 'Function("return 1")',
+          'el.inner' + 'HTML = x',
+          'local' + 'Storage.setItem("k","v")',
+          'session' + 'Storage.getItem("k")',
+          'indexed' + 'DB.open("db")',
+          'document.' + 'cookie',
+        ];
+        for (const snippet of forbiddenSnippets) {
+          expect(() =>
+            assertOfflineHtmlSecurity(`${baseHtml}<!-- ${snippet} -->`),
+          ).toThrow();
+        }
+      } finally {
+        zeroize(keyBuf);
+      }
+    });
+
+    it('[SEC-22] PRODUCTION_CSP worker/child/frame/media yasaklarını içerir ve sealKdoc null/aşırı uzun dosya adını reddeder', async () => {
+      expect(PRODUCTION_CSP).toContain("worker-src 'none'");
+      expect(PRODUCTION_CSP).toContain("child-src 'none'");
+      expect(PRODUCTION_CSP).toContain("frame-src 'none'");
+      expect(PRODUCTION_CSP).toContain("media-src 'none'");
+
+      const keyBuf = stringToSensitiveBuffer(generateAccessKey({ length: 20 }).key);
+      try {
+        await expect(
+          sealKdoc(
+            Buffer.from('test'),
+            {
+              originalName: 'evil\0name.txt',
+              extension: '.txt',
+              mimeType: 'text/plain',
+            },
+            keyBuf,
+            { kdfParams: FAST_KDF },
+          ),
+        ).rejects.toMatchObject({ code: 'INVALID_FORMAT' });
+
+        await expect(
+          sealKdoc(
+            Buffer.from('test'),
+            {
+              originalName: `${'a'.repeat(1025)}.txt`,
+              extension: '.txt',
+              mimeType: 'text/plain',
+            },
+            keyBuf,
+            { kdfParams: FAST_KDF },
+          ),
+        ).rejects.toMatchObject({ code: 'INVALID_FORMAT' });
+      } finally {
+        zeroize(keyBuf);
+      }
+    });
   });
 });

@@ -147,47 +147,51 @@ function encodeByteModeDataCodewords(
 ): Uint8Array {
   const bits: number[] = [];
 
-  const pushBits = (value: number, bitCount: number): void => {
-    for (let i = bitCount - 1; i >= 0; i -= 1) {
-      bits.push((value >>> i) & 1);
+  try {
+    const pushBits = (value: number, bitCount: number): void => {
+      for (let i = bitCount - 1; i >= 0; i -= 1) {
+        bits.push((value >>> i) & 1);
+      }
+    };
+
+    // Byte modu göstergesi (0100) + 8-bit uzunluk (V1..V9)
+    pushBits(0b0100, 4);
+    pushBits(payload.length, 8);
+
+    for (let i = 0; i < payload.length; i += 1) {
+      pushBits(payload[i] ?? 0, 8);
     }
-  };
 
-  // Byte modu göstergesi (0100) + 8-bit uzunluk (V1..V9)
-  pushBits(0b0100, 4);
-  pushBits(payload.length, 8);
-
-  for (let i = 0; i < payload.length; i += 1) {
-    pushBits(payload[i] ?? 0, 8);
-  }
-
-  const capacityBits = spec.dataCodewords * 8;
-  const terminatorLength = Math.min(4, capacityBits - bits.length);
-  for (let i = 0; i < terminatorLength; i += 1) {
-    bits.push(0);
-  }
-
-  while (bits.length % 8 !== 0) {
-    bits.push(0);
-  }
-
-  const codewords = new Uint8Array(spec.dataCodewords);
-  const byteCount = bits.length / 8;
-  for (let i = 0; i < byteCount; i += 1) {
-    let byteVal = 0;
-    for (let b = 0; b < 8; b += 1) {
-      byteVal = (byteVal << 1) | (bits[i * 8 + b] ?? 0);
+    const capacityBits = spec.dataCodewords * 8;
+    const terminatorLength = Math.min(4, capacityBits - bits.length);
+    for (let i = 0; i < terminatorLength; i += 1) {
+      bits.push(0);
     }
-    codewords[i] = byteVal;
-  }
 
-  let padToggle = 0;
-  for (let i = byteCount; i < spec.dataCodewords; i += 1) {
-    codewords[i] = padToggle === 0 ? 0xec : 0x11;
-    padToggle ^= 1;
-  }
+    while (bits.length % 8 !== 0) {
+      bits.push(0);
+    }
 
-  return codewords;
+    const codewords = new Uint8Array(spec.dataCodewords);
+    const byteCount = bits.length / 8;
+    for (let i = 0; i < byteCount; i += 1) {
+      let byteVal = 0;
+      for (let b = 0; b < 8; b += 1) {
+        byteVal = (byteVal << 1) | (bits[i * 8 + b] ?? 0);
+      }
+      codewords[i] = byteVal;
+    }
+
+    let padToggle = 0;
+    for (let i = byteCount; i < spec.dataCodewords; i += 1) {
+      codewords[i] = padToggle === 0 ? 0xec : 0x11;
+      padToggle ^= 1;
+    }
+
+    return codewords;
+  } finally {
+    bits.fill(0);
+  }
 }
 
 function buildInterleavedCodewords(
@@ -198,33 +202,39 @@ function buildInterleavedCodewords(
   const dataBlocks: Uint8Array[] = [];
   const ecBlocks: Uint8Array[] = [];
 
-  for (let b = 0; b < spec.numBlocks; b += 1) {
-    const start = b * spec.dataPerBlock;
-    const block = dataCodewords.subarray(start, start + spec.dataPerBlock);
-    dataBlocks.push(block);
-    ecBlocks.push(computeReedSolomonRemainder(block, generator));
-  }
-
-  const totalCodewords =
-    spec.numBlocks * (spec.dataPerBlock + spec.ecPerBlock);
-  const interleaved = new Uint8Array(totalCodewords);
-  let outIdx = 0;
-
-  for (let i = 0; i < spec.dataPerBlock; i += 1) {
+  try {
     for (let b = 0; b < spec.numBlocks; b += 1) {
-      interleaved[outIdx] = dataBlocks[b]?.[i] ?? 0;
-      outIdx += 1;
+      const start = b * spec.dataPerBlock;
+      const block = dataCodewords.subarray(start, start + spec.dataPerBlock);
+      dataBlocks.push(block);
+      ecBlocks.push(computeReedSolomonRemainder(block, generator));
+    }
+
+    const totalCodewords =
+      spec.numBlocks * (spec.dataPerBlock + spec.ecPerBlock);
+    const interleaved = new Uint8Array(totalCodewords);
+    let outIdx = 0;
+
+    for (let i = 0; i < spec.dataPerBlock; i += 1) {
+      for (let b = 0; b < spec.numBlocks; b += 1) {
+        interleaved[outIdx] = dataBlocks[b]?.[i] ?? 0;
+        outIdx += 1;
+      }
+    }
+
+    for (let i = 0; i < spec.ecPerBlock; i += 1) {
+      for (let b = 0; b < spec.numBlocks; b += 1) {
+        interleaved[outIdx] = ecBlocks[b]?.[i] ?? 0;
+        outIdx += 1;
+      }
+    }
+
+    return interleaved;
+  } finally {
+    for (const ecBlock of ecBlocks) {
+      ecBlock.fill(0);
     }
   }
-
-  for (let i = 0; i < spec.ecPerBlock; i += 1) {
-    for (let b = 0; b < spec.numBlocks; b += 1) {
-      interleaved[outIdx] = ecBlocks[b]?.[i] ?? 0;
-      outIdx += 1;
-    }
-  }
-
-  return interleaved;
 }
 
 function createEmptyGrid(size: number): boolean[][] {
@@ -598,39 +608,48 @@ export function generateQrMatrix(text: string): QrMatrixResult {
   }
 
   const payload = new TextEncoder().encode(text);
-  const spec = QR_VERSION_SPECS.find((item) => payload.length <= item.maxBytes);
-  if (spec === undefined) {
-    throw new RangeError(
-      `QR kod verisi desteklenen azami 84 bayt sınırını aşıyor (alınan: ${payload.length} bayt).`,
-    );
-  }
+  let dataCodewords: Uint8Array | null = null;
+  let interleaved: Uint8Array | null = null;
 
-  const dataCodewords = encodeByteModeDataCodewords(payload, spec);
-  const interleaved = buildInterleavedCodewords(dataCodewords, spec);
-
-  const baseModules = createEmptyGrid(spec.size);
-  const isFunction = createEmptyGrid(spec.size);
-  drawFunctionPatterns(baseModules, isFunction, spec);
-  placeCodewords(baseModules, isFunction, interleaved);
-
-  let bestPenalty = Number.POSITIVE_INFINITY;
-  let bestModules = baseModules;
-
-  for (let maskIndex = 0; maskIndex < 8; maskIndex += 1) {
-    const candidate = cloneGrid(baseModules);
-    applyMask(candidate, isFunction, maskIndex);
-    drawFormatBits(candidate, isFunction, spec.size, maskIndex);
-
-    const penalty = computePenaltyScore(candidate);
-    if (penalty < bestPenalty) {
-      bestPenalty = penalty;
-      bestModules = candidate;
+  try {
+    const spec = QR_VERSION_SPECS.find((item) => payload.length <= item.maxBytes);
+    if (spec === undefined) {
+      throw new RangeError(
+        `QR kod verisi desteklenen azami 84 bayt sınırını aşıyor (alınan: ${payload.length} bayt).`,
+      );
     }
-  }
 
-  return {
-    version: spec.version,
-    size: spec.size,
-    modules: bestModules,
-  };
+    dataCodewords = encodeByteModeDataCodewords(payload, spec);
+    interleaved = buildInterleavedCodewords(dataCodewords, spec);
+
+    const baseModules = createEmptyGrid(spec.size);
+    const isFunction = createEmptyGrid(spec.size);
+    drawFunctionPatterns(baseModules, isFunction, spec);
+    placeCodewords(baseModules, isFunction, interleaved);
+
+    let bestPenalty = Number.POSITIVE_INFINITY;
+    let bestModules = baseModules;
+
+    for (let maskIndex = 0; maskIndex < 8; maskIndex += 1) {
+      const candidate = cloneGrid(baseModules);
+      applyMask(candidate, isFunction, maskIndex);
+      drawFormatBits(candidate, isFunction, spec.size, maskIndex);
+
+      const penalty = computePenaltyScore(candidate);
+      if (penalty < bestPenalty) {
+        bestPenalty = penalty;
+        bestModules = candidate;
+      }
+    }
+
+    return {
+      version: spec.version,
+      size: spec.size,
+      modules: bestModules,
+    };
+  } finally {
+    payload.fill(0);
+    dataCodewords?.fill(0);
+    interleaved?.fill(0);
+  }
 }

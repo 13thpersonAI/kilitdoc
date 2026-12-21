@@ -193,6 +193,7 @@ export class ClipboardGuard {
   private async clearIfMatches(
     fromTimer: boolean,
     expectedGen: number,
+    retryCount = 0,
   ): Promise<boolean> {
     if (expectedGen !== this.generation) {
       return false;
@@ -228,6 +229,15 @@ export class ClipboardGuard {
       }
       return true;
     } catch {
+      // Windows UAC/ekran kilidi gibi geçici pano kilitlerinde birkaç kez yeniden dene
+      if (fromTimer && retryCount < 3 && expectedGen === this.generation) {
+        this.expectedDigestHex = expected;
+        const retryTimer = setTimeout(() => {
+          void this.clearIfMatches(true, expectedGen, retryCount + 1);
+        }, 1000);
+        retryTimer.unref?.();
+        this.timer = retryTimer;
+      }
       return false;
     }
   }
