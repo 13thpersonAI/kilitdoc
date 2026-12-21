@@ -75,6 +75,34 @@ export const BLOCKED_EXECUTABLE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.reg',
 ]);
 
+export const DANGEROUS_DECRYPT_OUTPUT_EXTENSIONS: ReadonlySet<string> = new Set([
+  ...BLOCKED_EXECUTABLE_EXTENSIONS,
+  '.lnk',
+  '.url',
+  '.inf',
+  '.scf',
+  '.cpl',
+  '.chm',
+  '.iso',
+  '.img',
+  '.vhd',
+  '.vhdx',
+  '.html',
+  '.htm',
+  '.xhtml',
+  '.svg',
+  '.svgz',
+  '.xml',
+  '.mht',
+  '.mhtml',
+  '.xsl',
+  '.xslt',
+  '.ps1xml',
+  '.jse',
+  '.gadget',
+  '.sct',
+]);
+
 export const MAX_DOCUMENT_SIZE_BYTES = 100 * 1024 * 1024; // 100 MiB
 export const MAX_KEYFILE_SIZE_BYTES = 64 * 1024 * 1024; // 64 MiB (2FA Keyfile üst sınırı)
 export const MAX_KDOC_CONTAINER_SIZE_BYTES =
@@ -184,19 +212,52 @@ export function getMimeTypeForExtension(extOrPath: string): string {
 /**
  * Şifrelenecek belge uzantısını beyaz listeye ve çalıştırılabilir kara listesine göre doğrular.
  */
-export function validateDocumentExtension(
-  filePathOrName: string,
-): ValidatedDocumentMeta {
-  if (
-    typeof filePathOrName !== 'string' ||
-    filePathOrName.trim().length === 0 ||
-    filePathOrName.includes('\0')
-  ) {
+const WINDOWS_UNC_OR_DEVICE_REGEX = /^(\\\\|\/\/)/;
+const WINDOWS_DRIVE_PREFIX_REGEX = /^[a-zA-Z]:/;
+
+/**
+ * Windows UNC ağ yollarını (`\\server\share`, `//server/share`, `\\?\UNC\...`),
+ * cihaz ad alanlarını (`\\.\...`), NTFS Alternate Data Streams (`doc.pdf:$DATA`)
+ * ve null/kontrol karakterlerini kesin olarak reddeder.
+ */
+export function assertLocalSafeFilePath(rawPath: string): void {
+  if (typeof rawPath !== 'string' || rawPath.trim().length === 0) {
     throw new KilitDocError(
       'INVALID_FILE_PATH',
       'Geçersiz dosya yolu belirtildi.',
     );
   }
+
+  for (let i = 0; i < rawPath.length; i += 1) {
+    const code = rawPath.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      throw new KilitDocError(
+        'INVALID_FILE_PATH',
+        'Dosya yolu geçersiz kontrol karakteri içeriyor.',
+      );
+    }
+  }
+
+  if (WINDOWS_UNC_OR_DEVICE_REGEX.test(rawPath)) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'Ağ (UNC) veya cihaz ad alanı yolları güvenlik gereği kabul edilmez.',
+    );
+  }
+
+  const withoutDrivePrefix = rawPath.replace(WINDOWS_DRIVE_PREFIX_REGEX, '');
+  if (withoutDrivePrefix.includes(':')) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'NTFS alternatif veri akışı (ADS) içeren dosya yolları güvenlik gereği kabul edilmez.',
+    );
+  }
+}
+
+export function validateDocumentExtension(
+  filePathOrName: string,
+): ValidatedDocumentMeta {
+  assertLocalSafeFilePath(filePathOrName);
 
   const ext = normalizeExtension(filePathOrName);
   if (BLOCKED_EXECUTABLE_EXTENSIONS.has(ext)) {
@@ -226,16 +287,7 @@ export function validateDocumentExtension(
 export function validateKdocExtension(
   filePathOrName: string,
 ): typeof KDOC_EXTENSION | typeof KDOC_HTML_EXTENSION {
-  if (
-    typeof filePathOrName !== 'string' ||
-    filePathOrName.trim().length === 0 ||
-    filePathOrName.includes('\0')
-  ) {
-    throw new KilitDocError(
-      'INVALID_FILE_PATH',
-      'Geçersiz kapsayıcı dosya yolu belirtildi.',
-    );
-  }
+  assertLocalSafeFilePath(filePathOrName);
 
   if (isKdocHtmlExtension(filePathOrName)) {
     return KDOC_HTML_EXTENSION;
@@ -467,9 +519,21 @@ function stripControlChars(value: string): string {
   let out = '';
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    if (code >= 0x20 && code !== 0x7f) {
-      out += value[i];
+    // ASCII kontrol (0x00..0x1F, 0x7F), C1 kontrol (0x80..0x9F)
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      continue;
     }
+    // Unicode BiDi override/isolate ve zero-width spoofing karakterleri
+    if (
+      code === 0x061c ||
+      (code >= 0x200b && code <= 0x200f) ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069) ||
+      code === 0xfeff
+    ) {
+      continue;
+    }
+    out += value[i];
   }
   return out;
 }
@@ -553,22 +617,35 @@ export function sanitizeOutputFileName(
 }
 
 /**
+ * Şifre çözme sonrası diske yazılacak dosya adını path traversal, BiDi override
+ * ve çalıştırılabilir/aktif web uzantılarına (`.exe`, `.ps1`, `.lnk`, `.html`,
+ * `.svg` vb.) karşı temizler ve nötralize eder.
+ */
+export function sanitizeDecryptedFileName(
+  rawName: string,
+  fallbackBase = 'cozulen-belge',
+  fallbackExt = '',
+): string {
+  const sanitized = sanitizeOutputFileName(rawName, fallbackBase, fallbackExt);
+  const ext = path.posix.extname(sanitized).toLowerCase();
+  if (DANGEROUS_DECRYPT_OUTPUT_EXTENSIONS.has(ext)) {
+    const suffix = '.blocked.txt';
+    const allowedLen = Math.max(1, MAX_OUTPUT_FILENAME_LENGTH - suffix.length);
+    const trimmed =
+      sanitized.slice(0, allowedLen).replace(/[\s.]+$/g, '') || 'cozulen-belge';
+    return `${trimmed}${suffix}`;
+  }
+  return sanitized;
+}
+
+/**
  * Temizlenmiş dosya adının hedef dizin dışına kaçmadığını `path.resolve()` ile doğrular.
  */
 export function resolveSafeOutputPath(
   targetDir: string,
   sanitizedFileName: string,
 ): string {
-  if (
-    typeof targetDir !== 'string' ||
-    targetDir.trim().length === 0 ||
-    targetDir.includes('\0')
-  ) {
-    throw new KilitDocError(
-      'INVALID_FILE_PATH',
-      'Geçersiz hedef dizin yolu belirtildi.',
-    );
-  }
+  assertLocalSafeFilePath(targetDir);
 
   if (
     typeof sanitizedFileName !== 'string' ||
@@ -655,18 +732,34 @@ export async function writeFileAtomic(
   targetPath: string,
   data: Buffer | Uint8Array,
 ): Promise<void> {
-  if (
-    typeof targetPath !== 'string' ||
-    targetPath.trim().length === 0 ||
-    targetPath.includes('\0')
-  ) {
-    throw new KilitDocError(
-      'INVALID_FILE_PATH',
-      'Atomik yazma için geçersiz hedef dosya yolu.',
-    );
-  }
+  assertLocalSafeFilePath(targetPath);
 
   const resolvedTarget = path.resolve(targetPath);
+
+  try {
+    const existingStats = await fs.lstat(resolvedTarget);
+    if (existingStats.isSymbolicLink() || existingStats.isDirectory()) {
+      throw new KilitDocError(
+        'INVALID_FILE_PATH',
+        'Hedef konum bir sembolik bağlantı veya dizin olamaz.',
+      );
+    }
+  } catch (error: unknown) {
+    if (error instanceof KilitDocError) {
+      throw error;
+    }
+    const errCode =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code ?? '')
+        : '';
+    if (errCode !== 'ENOENT') {
+      throw new KilitDocError(
+        'FILE_IO_ERROR',
+        'Hedef konum doğrulanamadı.',
+      );
+    }
+  }
+
   const dir = path.dirname(resolvedTarget);
   const baseName = path.basename(resolvedTarget);
   const randomSuffix = crypto.randomBytes(8).toString('hex');
@@ -706,21 +799,26 @@ async function readRegularFileWithinLimit(
   filePath: string,
   maxBytes: number,
 ): Promise<{ readonly resolvedPath: string; readonly buffer: Buffer; readonly size: number }> {
-  if (
-    typeof filePath !== 'string' ||
-    filePath.trim().length === 0 ||
-    filePath.includes('\0')
-  ) {
-    throw new KilitDocError(
-      'INVALID_FILE_PATH',
-      'Geçersiz dosya yolu belirtildi.',
-    );
-  }
+  assertLocalSafeFilePath(filePath);
 
   const resolvedPath = path.resolve(filePath);
   let handle: fs.FileHandle | null = null;
 
   try {
+    const lstats = await fs.lstat(resolvedPath);
+    if (lstats.isSymbolicLink()) {
+      throw new KilitDocError(
+        'INVALID_FILE_PATH',
+        'Sembolik bağlantılar (symlink) güvenlik gereği işlenemez.',
+      );
+    }
+    if (!lstats.isFile()) {
+      throw new KilitDocError(
+        'INVALID_FILE_PATH',
+        'Seçilen yol düzenli bir dosya değil.',
+      );
+    }
+
     handle = await fs.open(resolvedPath, 'r');
     const stats = await handle.stat();
     if (!stats.isFile()) {
@@ -875,13 +973,20 @@ export async function inspectSelectableFile(
   }
 
   const resolvedPath = path.resolve(filePath);
-  let stats: Awaited<ReturnType<typeof fs.stat>>;
+  let stats: Awaited<ReturnType<typeof fs.lstat>>;
   try {
-    stats = await fs.stat(resolvedPath);
+    stats = await fs.lstat(resolvedPath);
   } catch {
     throw new KilitDocError(
       'FILE_IO_ERROR',
       'Seçilen dosya okunamadı veya bulunamadı.',
+    );
+  }
+
+  if (stats.isSymbolicLink()) {
+    throw new KilitDocError(
+      'INVALID_FILE_PATH',
+      'Sembolik bağlantılar (symlink) güvenlik gereği işlenemez.',
     );
   }
 

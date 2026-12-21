@@ -177,9 +177,17 @@ function validateHeaderVersionAndAlgorithms(
     );
   }
 
+  const allowedV2Flags = KDOC_FLAG_KEYFILE | KDOC_FLAG_PADDED;
+  if ((flags & ~allowedV2Flags) !== 0) {
+    throw new KilitDocError(
+      'CORRUPTED_CONTAINER',
+      'Kapsayıcı v2 başlığında tanınmayan veya rezerve bayrak bitleri bulundu.',
+    );
+  }
+
   const hasV2Feature =
     cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA ||
-    (flags & (KDOC_FLAG_KEYFILE | KDOC_FLAG_PADDED)) !== 0;
+    (flags & allowedV2Flags) !== 0;
 
   if (!hasV2Feature) {
     throw new KilitDocError(
@@ -452,13 +460,15 @@ function unpackAndVerifyInnerPayload(
   }
 
   const record = parsed as Record<string, unknown>;
-  const originalName = record['originalName'];
-  const rawExtension = record['extension'];
-  const rawExt = record['ext'];
-  const mimeType = record['mimeType'];
-  const size = record['size'];
-  const sha256 = record['sha256'];
-  const rawCreatedAt = record['createdAt'];
+  const getOwn = (key: string): unknown =>
+    Object.hasOwn(record, key) ? record[key] : undefined;
+  const originalName = getOwn('originalName');
+  const rawExtension = getOwn('extension');
+  const rawExt = getOwn('ext');
+  const mimeType = getOwn('mimeType');
+  const size = getOwn('size');
+  const sha256 = getOwn('sha256');
+  const rawCreatedAt = getOwn('createdAt');
 
   if (
     typeof originalName !== 'string' ||

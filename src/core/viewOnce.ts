@@ -20,6 +20,7 @@ interface SessionEntry {
 }
 
 export const VIEW_ONCE_DEFAULT_TTL_MS = 10 * 60 * 1000;
+export const VIEW_ONCE_MAX_ACTIVE_SESSIONS = 16;
 const SESSION_ID_BYTES = 16;
 const MAX_TRACKED_DESTROYED_IDS = 1024;
 
@@ -75,6 +76,13 @@ export class ViewOnceKeyManager {
         'INVALID_KEY_POLICY',
         'View-Once oturumu için boş erişim anahtarı kabul edilemez.',
       );
+    }
+
+    if (this.sessions.size >= VIEW_ONCE_MAX_ACTIVE_SESSIONS) {
+      const oldestSessionId = this.sessions.keys().next().value;
+      if (oldestSessionId !== undefined) {
+        this.confirmAndDestroy(oldestSessionId);
+      }
     }
 
     const sessionId = crypto.randomBytes(SESSION_ID_BYTES).toString('hex');

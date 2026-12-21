@@ -5,9 +5,11 @@ import type {
   BrowserWindow,
   Dialog,
   IpcMain,
+  IpcMainEvent,
   IpcMainInvokeEvent,
 } from 'electron';
 import {
+  assertLocalSafeFilePath,
   buildDefaultKdocFileName,
   generateAccessKey,
   generateKeyfileBytes,
@@ -26,6 +28,7 @@ import {
   readValidatedKdocFile,
   resolveSafeOutputPath,
   runCryptoSelfTest,
+  sanitizeDecryptedFileName,
   sanitizeOutputFileName,
   sealKdoc,
   stringToSensitiveBuffer,
@@ -90,11 +93,60 @@ export interface ContentProtectionController {
   setEnabled(enabled: boolean): boolean;
 }
 
+const MAX_APPROVED_PATHS = 256;
+
+function normalizeApprovedPathKey(filePath: string): string {
+  const resolved = path.resolve(filePath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * Yalnızca kullanıcının işletim sistemi dosya diyalogu veya gerçek sürükle-bırak
+ * (`webUtils.getPathForFile`) ile onayladığı dosya yollarını saklayan kayıt defteri.
+ */
+export class ApprovedPathRegistry {
+  private readonly paths = new Set<string>();
+
+  public approve(filePath: string): void {
+    assertLocalSafeFilePath(filePath);
+    const key = normalizeApprovedPathKey(filePath);
+    if (!this.paths.has(key) && this.paths.size >= MAX_APPROVED_PATHS) {
+      const oldest = this.paths.values().next().value;
+      if (oldest !== undefined) {
+        this.paths.delete(oldest);
+      }
+    }
+    this.paths.add(key);
+  }
+
+  public isApproved(filePath: string): boolean {
+    const key = normalizeApprovedPathKey(filePath);
+    return this.paths.has(key);
+  }
+
+  public assertApproved(filePath: string): void {
+    if (!this.isApproved(filePath)) {
+      throw new KilitDocError(
+        'UNAUTHORIZED_IPC',
+        'Bu dosya yolu kullanıcı tarafından seçilmediği için erişim reddedildi.',
+      );
+    }
+  }
+
+  public clear(): void {
+    this.paths.clear();
+  }
+}
+
 export interface RegisterIpcHandlersDeps {
-  readonly ipcMain: Pick<IpcMain, 'handle' | 'removeHandler'>;
+  readonly ipcMain: Pick<IpcMain, 'handle' | 'removeHandler'> &
+    Partial<Pick<IpcMain, 'on' | 'removeAllListeners'>>;
   readonly dialog: Pick<Dialog, 'showOpenDialog' | 'showSaveDialog'>;
   readonly app: IpcAppInfoProvider;
   readonly devOrigin: string | null;
+  readonly allowedUiEntryUrl?: string | null;
+  readonly enforceApprovedPaths?: boolean;
+  readonly approvedPaths?: ApprovedPathRegistry;
   readonly viewOnceManager: ViewOnceKeyManager;
   readonly clipboardGuard: ClipboardGuard;
   readonly getMainWindow?: () => BrowserWindow | null;
@@ -123,14 +175,14 @@ function validateRawFilePath(raw: unknown): string {
   if (
     typeof raw !== 'string' ||
     raw.trim().length === 0 ||
-    raw.length > MAX_FILE_PATH_LENGTH ||
-    raw.includes('\0')
+    raw.length > MAX_FILE_PATH_LENGTH
   ) {
     throw new KilitDocError(
       'INVALID_FILE_PATH',
       'Geçersiz dosya yolu parametresi.',
     );
   }
+  assertLocalSafeFilePath(raw);
   return raw;
 }
 
@@ -429,8 +481,9 @@ export function validateSetContentProtectionRequest(
 export function assertTrustedIpcSender(
   senderUrl: string | undefined,
   devOrigin: string | null,
+  allowedUiEntryUrl?: string | null,
 ): void {
-  if (!isTrustedSenderUrl(senderUrl ?? '', devOrigin)) {
+  if (!isTrustedSenderUrl(senderUrl ?? '', devOrigin, allowedUiEntryUrl)) {
     throw new KilitDocError(
       'UNAUTHORIZED_IPC',
       'Yetkisiz IPC çağrısı reddedildi.',
@@ -569,23 +622,49 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
     dialog,
     app,
     devOrigin,
+    allowedUiEntryUrl = null,
+    enforceApprovedPaths = false,
     viewOnceManager,
     clipboardGuard,
     getMainWindow,
   } = deps;
+  const approvedPaths = deps.approvedPaths ?? new ApprovedPathRegistry();
   const rateLimiter = deps.rateLimiter ?? new RateLimiter();
   const contentProtection =
     deps.contentProtection ??
     createDefaultContentProtectionController(getMainWindow);
 
+  const assertSender = (senderUrl: string | undefined): void => {
+    assertTrustedIpcSender(senderUrl, devOrigin, allowedUiEntryUrl);
+  };
+
   for (const channel of ALL_INVOKE_CHANNELS) {
     ipcMain.removeHandler(channel);
+  }
+
+  if (typeof ipcMain.removeAllListeners === 'function') {
+    ipcMain.removeAllListeners(IPC_CHANNELS.INTERNAL_REGISTER_DROPPED_FILE);
+  }
+  if (typeof ipcMain.on === 'function') {
+    ipcMain.on(
+      IPC_CHANNELS.INTERNAL_REGISTER_DROPPED_FILE,
+      (event: IpcMainEvent, rawPath: unknown) => {
+        try {
+          assertSender(event.senderFrame?.url);
+          const validatedPath = validateRawFilePath(rawPath);
+          approvedPaths.approve(validatedPath);
+          event.returnValue = true;
+        } catch {
+          event.returnValue = false;
+        }
+      },
+    );
   }
 
   ipcMain.handle(
     IPC_CHANNELS.APP_GET_INFO,
     (event: IpcMainInvokeEvent): AppRuntimeInfo => {
-      assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+      assertSender(event.senderFrame?.url);
       return {
         appName: 'KilitDoc',
         version: app.getVersion(),
@@ -605,7 +684,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
       rawRequest: unknown,
     ): Promise<SelectFileResult> => {
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
         const request = validateSelectFileRequest(rawRequest);
 
         const extensions =
@@ -638,6 +717,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         }
 
         const inspected = await inspectSelectableFile(selectedPath, request.mode);
+        approvedPaths.approve(inspected.filePath);
         return {
           canceled: false,
           filePath: inspected.filePath,
@@ -656,7 +736,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
     IPC_CHANNELS.SELECT_KEYFILE,
     async (event: IpcMainInvokeEvent): Promise<SelectKeyfileResult> => {
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
 
         const ownerWindow = getMainWindow?.() ?? undefined;
         const dialogOptions = {
@@ -680,13 +760,20 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         const validatedPath = validateRawFilePath(selectedPath);
         const resolvedPath = path.resolve(validatedPath);
 
-        let stats: Awaited<ReturnType<typeof fs.stat>>;
+        let stats: Awaited<ReturnType<typeof fs.lstat>>;
         try {
-          stats = await fs.stat(resolvedPath);
+          stats = await fs.lstat(resolvedPath);
         } catch {
           throw new KilitDocError(
             'FILE_IO_ERROR',
             'Seçilen anahtar dosyası okunamadı veya bulunamadı.',
+          );
+        }
+
+        if (stats.isSymbolicLink()) {
+          throw new KilitDocError(
+            'INVALID_FILE_PATH',
+            'Sembolik bağlantılar (symlink) güvenlik gereği anahtar dosyası olarak kabul edilmez.',
           );
         }
 
@@ -698,6 +785,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         }
 
         validateFileSize(stats.size, MAX_KEYFILE_SIZE_BYTES);
+        approvedPaths.approve(resolvedPath);
 
         return {
           canceled: false,
@@ -716,7 +804,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
     async (event: IpcMainInvokeEvent): Promise<GenerateKeyfileResult> => {
       let keyfileBuffer: Buffer | null = null;
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
 
         const ownerWindow = getMainWindow?.() ?? undefined;
         const saveOptions = {
@@ -748,6 +836,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         keyfileBuffer = generateKeyfileBytes(GENERATED_KEYFILE_BYTE_LENGTH);
         const byteLength = keyfileBuffer.byteLength;
         await writeFileAtomic(safeOutputPath, keyfileBuffer);
+        approvedPaths.approve(safeOutputPath);
 
         return {
           canceled: false,
@@ -771,8 +860,11 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
     ): Promise<InspectKdocResult> => {
       let kdocBuffer: Buffer | null = null;
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
         const request = validateInspectKdocRequest(rawRequest);
+        if (enforceApprovedPaths) {
+          approvedPaths.assertApproved(request.inputPath);
+        }
         const kdocFile = await readValidatedKdocFile(request.inputPath);
         kdocBuffer = kdocFile.buffer;
 
@@ -805,7 +897,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
     IPC_CHANNELS.RUN_SELF_TEST,
     async (event: IpcMainInvokeEvent): Promise<CryptoSelfTestReport> => {
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
         return await runCryptoSelfTest();
       } catch (error: unknown) {
         throw formatSafeIpcError(error, 'general');
@@ -820,7 +912,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
       rawRequest: unknown,
     ): ContentProtectionState => {
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
         const request = validateSetContentProtectionRequest(rawRequest);
         const enabled = contentProtection.setEnabled(request.enabled);
         return { enabled };
@@ -834,7 +926,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
     IPC_CHANNELS.GET_CONTENT_PROTECTION,
     (event: IpcMainInvokeEvent): ContentProtectionState => {
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
         return { enabled: contentProtection.getEnabled() };
       } catch (error: unknown) {
         throw formatSafeIpcError(error, 'general');
@@ -854,8 +946,14 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
       let keyOwnedByManager = false;
 
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
         const request = validateEncryptFileRequest(rawRequest);
+        if (enforceApprovedPaths) {
+          approvedPaths.assertApproved(request.inputPath);
+          if (request.keyfilePath !== undefined) {
+            approvedPaths.assertApproved(request.keyfilePath);
+          }
+        }
         const operationId =
           request.operationId ?? crypto.randomBytes(8).toString('hex');
         const securityProfile: IpcSecurityProfile =
@@ -1019,11 +1117,18 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
       let rateLimitKey: string | null = null;
 
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
         const request = validateDecryptFileRequest(rawRequest);
+        if (enforceApprovedPaths) {
+          approvedPaths.assertApproved(request.inputPath);
+          if (request.keyfilePath !== undefined) {
+            approvedPaths.assertApproved(request.keyfilePath);
+          }
+        }
         const operationId =
           request.operationId ?? crypto.randomBytes(8).toString('hex');
         rateLimitKey = path.resolve(request.inputPath);
+        await rateLimiter.waitBeforeAttempt(rateLimitKey);
 
         keyBuffer = stringToSensitiveBuffer(request.accessKey);
 
@@ -1050,7 +1155,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
           opened.metadata.extension.startsWith('.')
             ? opened.metadata.extension
             : '';
-        const sanitizedOriginalName = sanitizeOutputFileName(
+        const sanitizedOriginalName = sanitizeDecryptedFileName(
           opened.metadata.originalName,
           'cozulen-belge',
           fallbackExt,
@@ -1075,7 +1180,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         }
 
         const targetDir = path.dirname(saveResult.filePath);
-        const sanitizedChosenName = sanitizeOutputFileName(
+        const sanitizedChosenName = sanitizeDecryptedFileName(
           path.basename(saveResult.filePath),
           'cozulen-belge',
           fallbackExt,
@@ -1105,7 +1210,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         if (
           rateLimitKey !== null &&
           isKilitDocError(error) &&
-          error.code === 'AUTH_FAILED'
+          DECRYPT_ORACLE_SAFE_CODES.has(error.code)
         ) {
           await rateLimiter.applyFailureDelay(rateLimitKey);
         }
@@ -1123,7 +1228,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
       rawRequest: unknown,
     ): Promise<CopyKeyResult> => {
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
         const request = validateCopyKeyRequest(rawRequest);
         const keyText = viewOnceManager.readForClipboard(request.sessionId);
         const copyResult = await clipboardGuard.copySensitive(
@@ -1148,7 +1253,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
       rawRequest: unknown,
     ): ConfirmKeyViewedResult => {
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
         const request = validateConfirmKeyViewedRequest(rawRequest);
         const destroyed = viewOnceManager.confirmAndDestroy(request.sessionId);
         return { destroyed };
@@ -1162,7 +1267,7 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
     IPC_CHANNELS.CLEAR_CLIPBOARD,
     async (event: IpcMainInvokeEvent): Promise<ClearClipboardResult> => {
       try {
-        assertTrustedIpcSender(event.senderFrame?.url, devOrigin);
+        assertSender(event.senderFrame?.url);
         const cleared = await clipboardGuard.clearNow();
         return { cleared };
       } catch (error: unknown) {

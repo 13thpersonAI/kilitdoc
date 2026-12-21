@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   app,
   BrowserWindow,
@@ -22,6 +23,8 @@ import {
 } from './security.js';
 
 let mainWindow: BrowserWindow | null = null;
+let currentDevOrigin: string | null = null;
+let currentUiEntryUrl: string | null = null;
 let contentProtectionEnabled = true;
 const viewOnceManager = new ViewOnceKeyManager();
 const decryptRateLimiter = new RateLimiter();
@@ -42,7 +45,10 @@ function getDevOrigin(): string | null {
   );
 }
 
-function setupNetworkIsolationAndCsp(devOrigin: string | null): void {
+function setupNetworkIsolationAndCsp(
+  devOrigin: string | null,
+  allowedUiDir: string,
+): void {
   const defaultSession = session.defaultSession;
   const cspHeaderValue = buildContentSecurityPolicy(devOrigin);
 
@@ -55,7 +61,7 @@ function setupNetworkIsolationAndCsp(devOrigin: string | null): void {
   defaultSession.setPermissionCheckHandler(() => false);
 
   defaultSession.webRequest.onBeforeRequest((details, callback) => {
-    if (isAllowedRequestUrl(details.url, devOrigin)) {
+    if (isAllowedRequestUrl(details.url, devOrigin, allowedUiDir)) {
       callback({ cancel: false });
       return;
     }
@@ -78,7 +84,11 @@ function setupNetworkIsolationAndCsp(devOrigin: string | null): void {
   });
 }
 
-function createMainWindow(devOrigin: string | null): BrowserWindow {
+function createMainWindow(
+  devOrigin: string | null,
+  uiDir: string,
+  uiEntryUrl: string,
+): BrowserWindow {
   const appPath = app.getAppPath();
   const preloadPath = path.join(appPath, 'dist', 'main', 'preload.cjs');
 
@@ -98,6 +108,8 @@ function createMainWindow(devOrigin: string | null): BrowserWindow {
       webSecurity: true,
       allowRunningInsecureContent: false,
       webviewTag: false,
+      navigateOnDragDrop: false,
+      devTools: devOrigin !== null,
       spellcheck: false,
       preload: preloadPath,
     },
@@ -108,7 +120,13 @@ function createMainWindow(devOrigin: string | null): BrowserWindow {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   window.webContents.on('will-navigate', (event, targetUrl) => {
-    if (!isAllowedNavigationUrl(targetUrl, devOrigin)) {
+    if (!isAllowedNavigationUrl(targetUrl, devOrigin, uiEntryUrl)) {
+      event.preventDefault();
+    }
+  });
+
+  window.webContents.on('will-redirect', (event, targetUrl) => {
+    if (!isAllowedNavigationUrl(targetUrl, devOrigin, uiEntryUrl)) {
       event.preventDefault();
     }
   });
@@ -127,7 +145,7 @@ function createMainWindow(devOrigin: string | null): BrowserWindow {
   if (devOrigin) {
     void window.loadURL(devOrigin);
   } else {
-    const uiEntryPath = path.join(appPath, 'dist', 'ui', 'index.html');
+    const uiEntryPath = path.join(uiDir, 'index.html');
     void window.loadFile(uiEntryPath);
   }
 
@@ -139,10 +157,26 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('will-attach-webview', (attachEvent) => {
     attachEvent.preventDefault();
   });
+  contents.on('will-navigate', (navEvent, targetUrl) => {
+    if (!isAllowedNavigationUrl(targetUrl, currentDevOrigin, currentUiEntryUrl)) {
+      navEvent.preventDefault();
+    }
+  });
+  contents.on('will-redirect', (redirectEvent, targetUrl) => {
+    if (!isAllowedNavigationUrl(targetUrl, currentDevOrigin, currentUiEntryUrl)) {
+      redirectEvent.preventDefault();
+    }
+  });
 });
 
 app.on('before-quit', () => {
   cleanupSensitiveMemoryAndClipboard();
+});
+
+app.on('will-quit', () => {
+  if (clipboardGuard.isArmed) {
+    clipboard.clear();
+  }
 });
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
@@ -162,12 +196,19 @@ if (!hasSingleInstanceLock) {
 
   void app.whenReady().then(() => {
     const devOrigin = getDevOrigin();
-    setupNetworkIsolationAndCsp(devOrigin);
+    const uiDir = path.join(app.getAppPath(), 'dist', 'ui');
+    const uiEntryUrl = pathToFileURL(path.join(uiDir, 'index.html')).href;
+    currentDevOrigin = devOrigin;
+    currentUiEntryUrl = uiEntryUrl;
+
+    setupNetworkIsolationAndCsp(devOrigin, uiDir);
     registerIpcHandlers({
       ipcMain,
       dialog,
       app,
       devOrigin,
+      allowedUiEntryUrl: uiEntryUrl,
+      enforceApprovedPaths: true,
       viewOnceManager,
       clipboardGuard,
       rateLimiter: decryptRateLimiter,
@@ -183,11 +224,11 @@ if (!hasSingleInstanceLock) {
       },
       getMainWindow: () => mainWindow,
     });
-    mainWindow = createMainWindow(devOrigin);
+    mainWindow = createMainWindow(devOrigin, uiDir, uiEntryUrl);
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        mainWindow = createMainWindow(devOrigin);
+        mainWindow = createMainWindow(devOrigin, uiDir, uiEntryUrl);
       }
     });
   });

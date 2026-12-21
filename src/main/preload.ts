@@ -94,7 +94,15 @@ const api: KilitDocBridge = Object.freeze({
     if (!file || typeof file !== 'object') {
       return '';
     }
-    return webUtils.getPathForFile(file);
+    const filePath = webUtils.getPathForFile(file);
+    if (!filePath || typeof filePath !== 'string') {
+      return '';
+    }
+    const approved = ipcRenderer.sendSync(
+      IPC_CHANNELS.INTERNAL_REGISTER_DROPPED_FILE,
+      filePath,
+    ) as boolean;
+    return approved === true ? filePath : '';
   },
 
   selectKeyfile: (): Promise<SelectKeyfileResult> =>

@@ -105,6 +105,13 @@ function chacha20Xor(
   nonce: Uint8Array,
   input: Uint8Array,
 ): Buffer {
+  const blocksNeeded = Math.ceil(input.byteLength / 64);
+  if (initialCounter < 0 || initialCounter + blocksNeeded > 0xffffffff) {
+    throw new KilitDocError(
+      'FILE_TOO_LARGE',
+      'ChaCha20 32-bit blok sayacı taşma sınırını aşıyor.',
+    );
+  }
   const out = Buffer.allocUnsafe(input.byteLength);
   const block = new Uint8Array(64);
   let counter = initialCounter >>> 0;

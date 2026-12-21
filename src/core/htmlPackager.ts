@@ -23,8 +23,6 @@ export interface PackageToOfflineHtmlOptions {
 
 const CANONICAL_CSP_META_TAG = `<meta http-equiv="Content-Security-Policy" content="${CANONICAL_OFFLINE_CSP}">`;
 const STRICT_BASE64_REGEX = /^[A-Za-z0-9+/]*={0,2}$/;
-const PAYLOAD_SCRIPT_OPEN_REGEX =
-  /<script\b[^>]*\bid\s*=\s*(?:"kilitdoc-payload"|'kilitdoc-payload')[^>]*>/i;
 
 const FORBIDDEN_OFFLINE_HTML_PATTERNS: ReadonlyArray<{
   readonly name: string;
@@ -37,6 +35,11 @@ const FORBIDDEN_OFFLINE_HTML_PATTERNS: ReadonlyArray<{
   { name: 'WebSocket', regex: /\bWebSocket\b/i },
   { name: 'EventSource', regex: /\bEventSource\b/i },
   { name: 'sendBeacon', regex: /\bsendBeacon\b/i },
+  { name: 'javascript-uri', regex: /\bjavascript\s*:/i },
+  { name: 'vbscript-uri', regex: /\bvbscript\s*:/i },
+  { name: 'meta-refresh', regex: /<meta\b[^>]+http-equiv\s*=\s*["']?refresh\b/i },
+  { name: 'dynamic-import', regex: /\bimport\s*\(/ },
+  { name: 'web-worker', regex: /\bnew\s+Worker\s*\(/ },
 ];
 
 function wrapBase64Lines(base64: string, lineLength = 76): string {
@@ -139,11 +142,22 @@ export function extractKdocFromHtml(html: string): Uint8Array {
     );
   }
 
-  const openMatch = PAYLOAD_SCRIPT_OPEN_REGEX.exec(html);
-  if (!openMatch) {
+  const openMatches = [
+    ...html.matchAll(
+      /<script\b[^>]*\bid\s*=\s*(?:"kilitdoc-payload"|'kilitdoc-payload')[^>]*>/gi,
+    ),
+  ];
+  const openMatch = openMatches[0];
+  if (!openMatch || openMatch.index === undefined) {
     throw new KilitDocError(
       'INVALID_FORMAT',
       'Bu HTML dosyası gömülü KilitDoc şifreli yükü (#kilitdoc-payload) içermiyor.',
+    );
+  }
+  if (openMatches.length > 1) {
+    throw new KilitDocError(
+      'CORRUPTED_CONTAINER',
+      'HTML dosyasında birden fazla gömülü KilitDoc yük etiketi bulundu.',
     );
   }
 

@@ -351,13 +351,13 @@ describe('Faz 3 — fileHandler doğrulama, path traversal ve atomik yazma testl
     const filesAfterSuccess = await fs.readdir(tempDir);
     expect(filesAfterSuccess).toEqual(['cikti.kdoc']);
 
-    // Hata senaryosu: hedef bir dizin olduğunda rename başarısız olmalı ve .tmp artığı silinmeli
+    // Hata senaryosu: hedef bir dizin olduğunda erken güvenlik kontrolü reddetmeli ve .tmp artığı olmamalı
     const blockingDir = path.join(tempDir, 'mevcut-dizin');
     await fs.mkdir(blockingDir);
 
     await expectAsyncErrorCode(
       () => writeFileAtomic(blockingDir, payload),
-      'FILE_IO_ERROR',
+      'INVALID_FILE_PATH',
     );
 
     const filesAfterFailure = await fs.readdir(tempDir);

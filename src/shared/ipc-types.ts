@@ -13,6 +13,7 @@ export const IPC_CHANNELS = {
   RUN_SELF_TEST: 'kilitdoc:run-self-test',
   SET_CONTENT_PROTECTION: 'kilitdoc:set-content-protection',
   GET_CONTENT_PROTECTION: 'kilitdoc:get-content-protection',
+  INTERNAL_REGISTER_DROPPED_FILE: 'kilitdoc:internal-register-dropped-file',
 } as const;
 
 export type IpcChannelName = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];

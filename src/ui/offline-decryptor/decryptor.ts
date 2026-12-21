@@ -10,6 +10,34 @@ export const AES_GCM_AUTH_TAG_LENGTH = 16;
 export const AES_256_KEY_LENGTH = 32;
 export const KDOC_MAX_METADATA_BYTES = 64 * 1024;
 export const KEY_MIN_LENGTH = 16;
+export const KEY_MAX_INPUT_LENGTH = 256;
+
+const ALLOWED_DOWNLOAD_MIME_TYPES: ReadonlySet<string> = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/msword',
+  'text/plain',
+  'text/markdown',
+  'application/rtf',
+  'text/csv',
+]);
+
+const DANGEROUS_DOWNLOAD_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.exe', '.bat', '.cmd', '.com', '.ps1', '.psm1', '.psd1',
+  '.sh', '.bash', '.zsh', '.msi', '.msp', '.dll', '.so', '.dylib',
+  '.js', '.mjs', '.cjs', '.jse', '.vbs', '.vbe', '.wsf', '.wsh',
+  '.scr', '.pif', '.jar', '.app', '.dmg', '.pkg', '.hta', '.reg',
+  '.lnk', '.url', '.inf', '.scf', '.cpl', '.chm', '.iso', '.img',
+  '.vhd', '.vhdx', '.html', '.htm', '.xhtml', '.svg', '.svgz',
+  '.xml', '.mht', '.mhtml', '.xsl', '.xslt', '.ps1xml', '.gadget', '.sct',
+]);
+
+function resolveSafeDownloadMimeType(mimeType: string): string {
+  const normalized = mimeType.trim().toLowerCase();
+  return ALLOWED_DOWNLOAD_MIME_TYPES.has(normalized)
+    ? normalized
+    : 'application/octet-stream';
+}
 
 const KDOC_MAGIC_0 = 0x4b; // 'K'
 const KDOC_MAGIC_1 = 0x44; // 'D'
@@ -362,9 +390,19 @@ function stripControlChars(value: string): string {
   let out = '';
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    if (code >= 0x20 && code !== 0x7f) {
-      out += value[i];
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      continue;
     }
+    if (
+      code === 0x061c ||
+      (code >= 0x200b && code <= 0x200f) ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069) ||
+      code === 0xfeff
+    ) {
+      continue;
+    }
+    out += value[i];
   }
   return out;
 }
@@ -430,6 +468,14 @@ export function sanitizeDownloadFileName(
     result = `${trimmedStem}${finalExt}`;
   }
 
+  if (DANGEROUS_DOWNLOAD_EXTENSIONS.has(finalExt.toLowerCase())) {
+    const suffix = '.blocked.txt';
+    const allowedLen = Math.max(1, MAX_DOWNLOAD_FILENAME_LENGTH - suffix.length);
+    const trimmed =
+      result.slice(0, allowedLen).replace(/[\s.]+$/g, '') || 'cozulen-belge';
+    return `${trimmed}${suffix}`;
+  }
+
   return result;
 }
 
@@ -457,7 +503,11 @@ export async function decryptKdocInBrowser(
     );
   }
 
-  if (typeof accessKey !== 'string' || accessKey.length === 0) {
+  if (
+    typeof accessKey !== 'string' ||
+    accessKey.length === 0 ||
+    accessKey.length > KEY_MAX_INPUT_LENGTH
+  ) {
     zeroizeBytes(header.salt, header.nonce);
     throw new OfflineDecryptError(
       'INVALID_KEY',
@@ -580,13 +630,15 @@ export async function decryptKdocInBrowser(
     }
 
     const record = parsed as Record<string, unknown>;
-    const originalName = record['originalName'];
-    const rawExtension = record['extension'];
-    const rawExt = record['ext'];
-    const mimeType = record['mimeType'];
-    const size = record['size'];
-    const sha256 = record['sha256'];
-    const rawCreatedAt = record['createdAt'];
+    const getOwn = (key: string): unknown =>
+      Object.hasOwn(record, key) ? record[key] : undefined;
+    const originalName = getOwn('originalName');
+    const rawExtension = getOwn('extension');
+    const rawExt = getOwn('ext');
+    const mimeType = getOwn('mimeType');
+    const size = getOwn('size');
+    const sha256 = getOwn('sha256');
+    const rawCreatedAt = getOwn('createdAt');
 
     if (
       typeof originalName !== 'string' ||
@@ -877,7 +929,7 @@ export function initOfflineDecryptor(): void {
         setProgress(92, 'Bütünlük doğrulandı, belge indiriliyor…');
 
         const blob = new Blob([plaintext], {
-          type: result.metadata.mimeType || 'application/octet-stream',
+          type: resolveSafeDownloadMimeType(result.metadata.mimeType),
         });
         const downloadUrl = URL.createObjectURL(blob);
 

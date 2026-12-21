@@ -122,6 +122,7 @@ export { generateQrMatrix, type QrMatrixResult } from './qrMatrix.js';
 
 export {
   VIEW_ONCE_DEFAULT_TTL_MS,
+  VIEW_ONCE_MAX_ACTIVE_SESSIONS,
   ViewOnceKeyManager,
   type ViewOnceKeyManagerOptions,
   type ViewOnceSessionState,
@@ -129,6 +130,7 @@ export {
 
 export {
   BLOCKED_EXECUTABLE_EXTENSIONS,
+  DANGEROUS_DECRYPT_OUTPUT_EXTENSIONS,
   DOCUMENT_MIME_TYPES,
   KDOC_EXTENSION,
   KDOC_MIME_TYPE,
@@ -137,6 +139,7 @@ export {
   MAX_KDOC_HTML_SIZE_BYTES,
   MAX_KEYFILE_SIZE_BYTES,
   SUPPORTED_DOCUMENT_EXTENSIONS,
+  assertLocalSafeFilePath,
   buildDefaultKdocFileName,
   generateAnonymousKdocFileName,
   getMimeTypeForExtension,
@@ -149,6 +152,7 @@ export {
   readValidatedDocumentFile,
   readValidatedKdocFile,
   resolveSafeOutputPath,
+  sanitizeDecryptedFileName,
   sanitizeOutputFileName,
   validateDocumentContent,
   validateDocumentExtension,

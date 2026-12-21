@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 /**
  * Dosya yolu bazlı Anti-Brute-Force artan bekleme (exponential backoff) yöneticisi.
  *
@@ -30,13 +32,19 @@ function defaultSleep(ms: number): Promise<void> {
 
 function normalizeRateLimitKey(key: string): string {
   const trimmed = key.trim();
-  return process.platform === 'win32' ? trimmed.toLowerCase() : trimmed;
+  const resolved = trimmed.length > 0 ? path.resolve(trimmed) : '';
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+interface RateLimitEntry {
+  failures: number;
+  nextAllowedAtMs: number;
 }
 
 export class RateLimiter {
   private readonly delaysMs: readonly number[];
   private readonly sleepFn: (ms: number) => Promise<void>;
-  private readonly failures = new Map<string, number>();
+  private readonly entries = new Map<string, RateLimitEntry>();
 
   public constructor(options: RateLimiterOptions = {}) {
     const rawDelays = options.delaysMs ?? DEFAULT_RATE_LIMIT_DELAYS_MS;
@@ -58,18 +66,22 @@ export class RateLimiter {
    */
   public recordFailure(key: string): number {
     const normalized = normalizeRateLimitKey(key);
-    const current = this.failures.get(normalized) ?? 0;
-    const next = current + 1;
+    const existing = this.entries.get(normalized);
+    const nextFailures = (existing?.failures ?? 0) + 1;
+    const delayMs = this.resolveDelayForCount(nextFailures);
 
-    if (!this.failures.has(normalized) && this.failures.size >= MAX_TRACKED_KEYS) {
-      const oldestKey = this.failures.keys().next().value;
+    if (!existing && this.entries.size >= MAX_TRACKED_KEYS) {
+      const oldestKey = this.entries.keys().next().value;
       if (oldestKey !== undefined) {
-        this.failures.delete(oldestKey);
+        this.entries.delete(oldestKey);
       }
     }
 
-    this.failures.set(normalized, next);
-    return this.resolveDelayForCount(next);
+    this.entries.set(normalized, {
+      failures: nextFailures,
+      nextAllowedAtMs: Date.now() + delayMs,
+    });
+    return delayMs;
   }
 
   /**
@@ -78,8 +90,8 @@ export class RateLimiter {
    */
   public getPendingDelayMs(key: string): number {
     const normalized = normalizeRateLimitKey(key);
-    const count = this.failures.get(normalized) ?? 0;
-    return this.resolveDelayForCount(count);
+    const entry = this.entries.get(normalized);
+    return this.resolveDelayForCount(entry?.failures ?? 0);
   }
 
   /**
@@ -87,7 +99,25 @@ export class RateLimiter {
    */
   public getFailureCount(key: string): number {
     const normalized = normalizeRateLimitKey(key);
-    return this.failures.get(normalized) ?? 0;
+    return this.entries.get(normalized)?.failures ?? 0;
+  }
+
+  /**
+   * Paralel IPC çağrılarının bekleme süresini atlamasını önlemek için
+   * soğuma (cooldown) süresi dolana kadar asenkron bekler.
+   */
+  public async waitBeforeAttempt(key: string): Promise<number> {
+    const normalized = normalizeRateLimitKey(key);
+    const entry = this.entries.get(normalized);
+    if (!entry) {
+      return 0;
+    }
+    const remainingMs = entry.nextAllowedAtMs - Date.now();
+    if (remainingMs > 0) {
+      await this.sleepFn(remainingMs);
+      return remainingMs;
+    }
+    return 0;
   }
 
   /**
@@ -102,18 +132,18 @@ export class RateLimiter {
   }
 
   /**
-   * Başarılı çözme sonrası ilgili dosya yolunun hata sayacını sıfırlar.
+   * Başarılı çözme sonrası ilgili dosya yolunun hata sayacını ve soğuma süresini sıfırlar.
    */
   public reset(key: string): void {
     const normalized = normalizeRateLimitKey(key);
-    this.failures.delete(normalized);
+    this.entries.delete(normalized);
   }
 
   /**
    * Tüm takip edilen başarısız deneme sayaçlarını temizler.
    */
   public clearAll(): void {
-    this.failures.clear();
+    this.entries.clear();
   }
 
   private resolveDelayForCount(failureCount: number): number {

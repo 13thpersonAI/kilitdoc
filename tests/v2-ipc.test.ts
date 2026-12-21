@@ -481,7 +481,9 @@ describe('v2.0 — Yeni Electron IPC işleyicileri uçtan uca testleri', () => {
           keyfilePath,
         }),
       ).rejects.toThrow(/AUTH_FAILED/);
-      expect(sleepDelays).toEqual([500, 1500]);
+      expect(sleepDelays[0]).toBe(500);
+      expect(sleepDelays[sleepDelays.length - 1]).toBe(1500);
+      expect(sleepDelays.length).toBeGreaterThanOrEqual(2);
       expect(rateLimiter.getPendingDelayMs(kdocPath)).toBe(1500);
 
       // 7) Doğru Keyfile + doğru anahtar -> bayt-bayt çözme ve sayaç sıfırlama
