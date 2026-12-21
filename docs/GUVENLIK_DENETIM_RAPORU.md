@@ -134,7 +134,24 @@ Tüm kaynak, betik ve yapılandırma dosyaları (`src/core/*`, `src/main/*`, `sr
 
 ---
 
-## 8. Bilinen ve Kabul Edilen Tehdit Modeli Sınırları
+## 8. Dünya Standartları Dosya Şifreleme Protokol Paketi (v3.0)
+
+Mevcut `Argon2id` (RFC 9106) + `AES-256-GCM` (NIST SP 800-38D) + `ChaCha20-Poly1305` (RFC 8439) + `HKDF-SHA-512` (RFC 5869) + `PADME` + `Keyfile 2FA` + `View-Once` altyapısına ek olarak, **sıfır yeni npm bağımlılığı** ile aşağıdaki 7 dünya-standardı protokol çekirdeğe (`src/core/`) eklendi:
+
+| Protokol / Standart | Modül | Sağladığı Koruma |
+| :--- | :--- | :--- |
+| **XChaCha20-Poly1305 & HChaCha20** (IETF `draft-irtf-cfrg-xchacha-03`) | `src/core/xchacha20poly1305.ts` | 192-bit nonce ile rastgele nonce çakışma riskini pratik olarak sıfırlar (BoringSSL saf TS yedekli) |
+| **CMT-4 Key-Committing AEAD & Container Seal MAC** (Bellare-Hoang CRYPTO 2022) | `src/core/keyCommitment.ts` | *Invisible Salamanders* ve çoklu-anahtarlı çakışma saldırılarına karşı şifre çözmeden önce 256-bit sabit zamanlı anahtar taahhüdü |
+| **STREAM 64 KiB Parçalı Şifreleme** (age / Tink / libsodium) | `src/core/streamCipher.ts` | Her 64 KiB parçaya `chunkIndex` + `isFinal` + CMT-4 AAD bağlayarak kesme, silme, kopyalama ve yeniden sıralamayı engeller |
+| **`.kdoc` v3 Süper Kapsayıcı** (`CMT-4` + `STREAM` + `XChaCha20` / `Cascade AES-XChaCha`) | `src/core/container.ts` | 5 bağımsız doğrulama kapılı kapsayıcı (`v1` ve `v2` ile %100 geriye uyumlu) |
+| **Hibrit Kuantum-Sonrası KEM** (`X25519 + ML-KEM-1024`, **NIST FIPS 203** + RFC 7748) | `src/core/postQuantum.ts` | *Harvest Now, Decrypt Later* kuantum tehditlerine karşı klasik + kuantum-sonrası ikili anahtar kapsülleme (`KPK3`) |
+| **Hibrit Kuantum-Sonrası Dijital İmza** (`Ed25519 + ML-DSA-65`, **NIST FIPS 204** + RFC 8032) | `src/core/postQuantum.ts` | `.kdoc` kapsayıcıları üzerinde klasik + kuantum-sonrası sıkı VE (`edOk && pqOk`) çift imza doğrulaması (`KSG3`) |
+| **Shamir's Secret Sharing ($k$-of-$n$)** (Sabit-zamanlı $GF(256)$) | `src/core/shamir.ts` | Erişim anahtarını veya Keyfile sırrını `K/N` doğrulanabilir (SHA-256 checksum'lı) paylara bölme |
+| **Güvenli Dosya İmhası** (NIST SP 800-88) | `src/core/shredder.ts` | TOCTOU korumalı çok-geçişli CSPRNG + `0x00` üzerine yazma, `fsync`, `truncate(0)`, rastgele ada `rename` ve `unlink` |
+
+---
+
+## 9. Bilinen ve Kabul Edilen Tehdit Modeli Sınırları
 
 Kriptografi ve uygulama yalıtımı tam olsa da aşağıdaki dış etmenler tasarım gereği herhangi bir yerel yazılımın tek başına engelleyemeyeceği sınırlardır:
 1. **Aktif İşletim Sistemi Zararlıları (Keylogger / Rootkit):** Güvenilmeyen, virüslü bir cihazda klavye girişleri veya açık belgenin kendisi işletim sistemi seviyesinde izlenebilir.

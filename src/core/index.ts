@@ -85,9 +85,13 @@ export {
 export {
   KDOC_CIPHER_AES_256_GCM,
   KDOC_CIPHER_CASCADE_AES_CHACHA,
+  KDOC_CIPHER_CASCADE_AES_XCHACHA,
+  KDOC_CIPHER_XCHACHA20_POLY1305,
   KDOC_DEFAULT_FLAGS,
+  KDOC_FLAG_COMMITTED,
   KDOC_FLAG_KEYFILE,
   KDOC_FLAG_PADDED,
+  KDOC_FLAG_STREAMING,
   KDOC_HEADER_SIZE,
   KDOC_KDF_ARGON2ID,
   KDOC_MAGIC_ASCII,
@@ -96,6 +100,7 @@ export {
   KDOC_MIN_CONTAINER_SIZE,
   KDOC_VERSION_1,
   KDOC_VERSION_2,
+  KDOC_VERSION_3,
   encodeKdocHeader,
   inspectKdocContainer,
   openKdoc,
@@ -111,6 +116,57 @@ export {
   type SealKdocOptions,
   type SealedKdocResult,
 } from './container.js';
+
+export {
+  XCHACHA20_AUTH_TAG_LENGTH,
+  XCHACHA20_KEY_LENGTH,
+  XCHACHA20_NONCE_LENGTH,
+  decryptXChaCha20Poly1305,
+  encryptXChaCha20Poly1305,
+  generateXChaChaNonce,
+  hchacha20,
+} from './xchacha20poly1305.js';
+
+export {
+  CONTAINER_SEAL_MAC_LENGTH,
+  KEY_COMMITMENT_LENGTH,
+  computeContainerSealMac,
+  computeKeyCommitment,
+  verifyContainerSealMac,
+  verifyKeyCommitment,
+} from './keyCommitment.js';
+
+export {
+  STREAM_CHUNK_SIZE,
+  decryptStreamChunks,
+  encryptStreamChunks,
+  type StreamCipherMode,
+} from './streamCipher.js';
+
+export {
+  decapsulateHybridPq,
+  encapsulateHybridPq,
+  generateHybridPqKeyPair,
+  generateHybridSigningKeyPair,
+  openKdocForRecipient,
+  sealKdocForRecipient,
+  signKdocContainer,
+  verifyKdocSignature,
+  type HybridPqKeyPair,
+  type HybridPqPrivateKey,
+  type HybridPqPublicKey,
+  type HybridSigningKeyPair,
+  type HybridSigningPrivateKey,
+  type HybridSigningPublicKey,
+} from './postQuantum.js';
+
+export { combineSharesShamir, splitSecretShamir } from './shamir.js';
+
+export {
+  secureEraseFile,
+  type SecureEraseOptions,
+  type SecureEraseResult,
+} from './shredder.js';
 
 export {
   runCryptoSelfTest,

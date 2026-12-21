@@ -23,12 +23,25 @@ import {
   type Argon2idParams,
   type SecurityProfile,
 } from './kdf.js';
+import {
+  CONTAINER_SEAL_MAC_LENGTH,
+  KEY_COMMITMENT_LENGTH,
+  computeContainerSealMac,
+  computeKeyCommitment,
+  verifyContainerSealMac,
+  verifyKeyCommitment,
+} from './keyCommitment.js';
 import { zeroize } from './memory.js';
 import {
   computePadmePaddedLength,
   padPayloadBytes,
   unpadPayloadBytes,
 } from './padding.js';
+import {
+  decryptStreamChunks,
+  encryptStreamChunks,
+  type StreamCipherMode,
+} from './streamCipher.js';
 
 export const KDOC_MAGIC_ASCII = 'KDOC' as const;
 export const KDOC_MAGIC_BYTES: Readonly<Buffer> = Buffer.from([
@@ -37,17 +50,26 @@ export const KDOC_MAGIC_BYTES: Readonly<Buffer> = Buffer.from([
 export const KDOC_HEADER_SIZE = 54;
 export const KDOC_VERSION_1 = 0x0001;
 export const KDOC_VERSION_2 = 0x0002;
+export const KDOC_VERSION_3 = 0x0003;
 export const KDOC_DEFAULT_FLAGS = 0x0000;
 export const KDOC_FLAG_KEYFILE = 0x0001;
 export const KDOC_FLAG_PADDED = 0x0002;
+export const KDOC_FLAG_COMMITTED = 0x0004;
+export const KDOC_FLAG_STREAMING = 0x0008;
 export const KDOC_KDF_ARGON2ID = 0x01;
 export const KDOC_CIPHER_AES_256_GCM = 0x01;
 export const KDOC_CIPHER_CASCADE_AES_CHACHA = 0x02;
+export const KDOC_CIPHER_XCHACHA20_POLY1305 = 0x03;
+export const KDOC_CIPHER_CASCADE_AES_XCHACHA = 0x04;
 export const KDOC_MIN_CONTAINER_SIZE =
   KDOC_HEADER_SIZE + AES_GCM_AUTH_TAG_LENGTH;
 export const KDOC_MAX_METADATA_BYTES = 64 * 1024; // 64 KiB üst sınır
 
-export type KdocCipherMode = 'aes-256-gcm' | 'cascade-aes-chacha';
+export type KdocCipherMode =
+  | 'aes-256-gcm'
+  | 'cascade-aes-chacha'
+  | 'xchacha20-poly1305'
+  | 'cascade-aes-xchacha';
 
 const HEX_64_REGEX = /^[0-9a-fA-F]{64}$/;
 
@@ -89,6 +111,7 @@ export interface SealKdocOptions {
   readonly securityProfile?: SecurityProfile;
   readonly cipherMode?: KdocCipherMode;
   readonly enablePadding?: boolean;
+  readonly useStreamingV3?: boolean;
   readonly keyfileBytes?: Buffer | Uint8Array;
 }
 
@@ -143,7 +166,11 @@ function validateHeaderVersionAndAlgorithms(
   kdfId: number,
   cipherId: number,
 ): void {
-  if (version !== KDOC_VERSION_1 && version !== KDOC_VERSION_2) {
+  if (
+    version !== KDOC_VERSION_1 &&
+    version !== KDOC_VERSION_2 &&
+    version !== KDOC_VERSION_3
+  ) {
     throw new KilitDocError(
       'UNSUPPORTED_VERSION',
       'Desteklenmeyen .kdoc kapsayıcı sürümü.',
@@ -167,32 +194,68 @@ function validateHeaderVersionAndAlgorithms(
     return;
   }
 
+  if (version === KDOC_VERSION_2) {
+    if (
+      cipherId !== KDOC_CIPHER_AES_256_GCM &&
+      cipherId !== KDOC_CIPHER_CASCADE_AES_CHACHA
+    ) {
+      throw new KilitDocError(
+        'UNSUPPORTED_ALGORITHM',
+        'Kapsayıcıdaki şifreleme algoritması desteklenmiyor.',
+      );
+    }
+
+    const allowedV2Flags = KDOC_FLAG_KEYFILE | KDOC_FLAG_PADDED;
+    if ((flags & ~allowedV2Flags) !== 0) {
+      throw new KilitDocError(
+        'CORRUPTED_CONTAINER',
+        'Kapsayıcı v2 başlığında tanınmayan veya rezerve bayrak bitleri bulundu.',
+      );
+    }
+
+    const hasV2Feature =
+      cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA ||
+      (flags & allowedV2Flags) !== 0;
+
+    if (!hasV2Feature) {
+      throw new KilitDocError(
+        'UNSUPPORTED_VERSION',
+        'Bu .kdoc sürüm başlığı geçersiz veya desteklenmeyen v2 yapılandırması içeriyor.',
+      );
+    }
+    return;
+  }
+
+  // v3: CMT-4 Key-Commitment + 64 KiB STREAM parçalı şifreleme + XChaCha20-Poly1305 / Cascade
   if (
     cipherId !== KDOC_CIPHER_AES_256_GCM &&
-    cipherId !== KDOC_CIPHER_CASCADE_AES_CHACHA
+    cipherId !== KDOC_CIPHER_XCHACHA20_POLY1305 &&
+    cipherId !== KDOC_CIPHER_CASCADE_AES_XCHACHA
   ) {
     throw new KilitDocError(
       'UNSUPPORTED_ALGORITHM',
-      'Kapsayıcıdaki şifreleme algoritması desteklenmiyor.',
+      'Kapsayıcıdaki şifreleme algoritması v3 sürümünde desteklenmiyor.',
     );
   }
 
-  const allowedV2Flags = KDOC_FLAG_KEYFILE | KDOC_FLAG_PADDED;
-  if ((flags & ~allowedV2Flags) !== 0) {
+  const allowedV3Flags =
+    KDOC_FLAG_KEYFILE |
+    KDOC_FLAG_PADDED |
+    KDOC_FLAG_COMMITTED |
+    KDOC_FLAG_STREAMING;
+  if ((flags & ~allowedV3Flags) !== 0) {
     throw new KilitDocError(
       'CORRUPTED_CONTAINER',
-      'Kapsayıcı v2 başlığında tanınmayan veya rezerve bayrak bitleri bulundu.',
+      'Kapsayıcı v3 başlığında tanınmayan veya rezerve bayrak bitleri bulundu.',
     );
   }
-
-  const hasV2Feature =
-    cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA ||
-    (flags & allowedV2Flags) !== 0;
-
-  if (!hasV2Feature) {
+  if (
+    (flags & KDOC_FLAG_COMMITTED) === 0 ||
+    (flags & KDOC_FLAG_STREAMING) === 0
+  ) {
     throw new KilitDocError(
-      'UNSUPPORTED_VERSION',
-      'Bu .kdoc sürüm başlığı geçersiz veya desteklenmeyen v2 yapılandırması içeriyor.',
+      'CORRUPTED_CONTAINER',
+      'Kapsayıcı v3 başlığı zorunlu CMT-4 ve STREAM bayraklarını içermiyor.',
     );
   }
 }
@@ -243,9 +306,11 @@ export function encodeKdocHeader(header: KdocHeader): Buffer {
     );
   }
   const minCiphertextLength =
-    header.cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA
-      ? BigInt(AES_GCM_AUTH_TAG_LENGTH)
-      : 1n;
+    header.version === KDOC_VERSION_3
+      ? BigInt(KEY_COMMITMENT_LENGTH + 21)
+      : header.cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA
+        ? BigInt(AES_GCM_AUTH_TAG_LENGTH)
+        : 1n;
   if (
     header.ciphertextLength < minCiphertextLength ||
     header.ciphertextLength > BigInt(Number.MAX_SAFE_INTEGER)
@@ -331,9 +396,11 @@ export function parseKdocHeader(kdocBytes: Buffer | Uint8Array): KdocHeader {
   const ciphertextLength = view.readBigUInt64BE(46);
 
   const minCiphertextLength =
-    cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA
-      ? BigInt(AES_GCM_AUTH_TAG_LENGTH)
-      : 1n;
+    version === KDOC_VERSION_3
+      ? BigInt(KEY_COMMITMENT_LENGTH + 21)
+      : cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA
+        ? BigInt(AES_GCM_AUTH_TAG_LENGTH)
+        : 1n;
 
   if (
     ciphertextLength < minCiphertextLength ||
@@ -600,7 +667,12 @@ export async function sealKdoc(
   }
 
   const cipherMode: KdocCipherMode = options.cipherMode ?? 'aes-256-gcm';
-  if (cipherMode !== 'aes-256-gcm' && cipherMode !== 'cascade-aes-chacha') {
+  if (
+    cipherMode !== 'aes-256-gcm' &&
+    cipherMode !== 'cascade-aes-chacha' &&
+    cipherMode !== 'xchacha20-poly1305' &&
+    cipherMode !== 'cascade-aes-xchacha'
+  ) {
     throw new KilitDocError(
       'UNSUPPORTED_ALGORITHM',
       'Desteklenmeyen şifreleme modu belirtildi.',
@@ -618,16 +690,38 @@ export async function sealKdoc(
 
   const kdfParams = resolveEffectiveKdfParams(options);
 
+  const useV3 =
+    options.useStreamingV3 === true ||
+    cipherMode === 'xchacha20-poly1305' ||
+    cipherMode === 'cascade-aes-xchacha';
   const useV2 =
-    cipherMode === 'cascade-aes-chacha' || enablePadding || hasKeyfile;
-  const version = useV2 ? KDOC_VERSION_2 : KDOC_VERSION_1;
-  const cipherId =
-    cipherMode === 'cascade-aes-chacha'
+    !useV3 &&
+    (cipherMode === 'cascade-aes-chacha' || enablePadding || hasKeyfile);
+  const version = useV3
+    ? KDOC_VERSION_3
+    : useV2
+      ? KDOC_VERSION_2
+      : KDOC_VERSION_1;
+  const cipherId = useV3
+    ? cipherMode === 'cascade-aes-xchacha' || cipherMode === 'cascade-aes-chacha'
+      ? KDOC_CIPHER_CASCADE_AES_XCHACHA
+      : cipherMode === 'xchacha20-poly1305'
+        ? KDOC_CIPHER_XCHACHA20_POLY1305
+        : KDOC_CIPHER_AES_256_GCM
+    : cipherMode === 'cascade-aes-chacha'
       ? KDOC_CIPHER_CASCADE_AES_CHACHA
       : KDOC_CIPHER_AES_256_GCM;
 
   let flags = options.flags ?? KDOC_DEFAULT_FLAGS;
-  if (useV2) {
+  if (useV3) {
+    flags |= KDOC_FLAG_COMMITTED | KDOC_FLAG_STREAMING;
+    if (hasKeyfile) {
+      flags |= KDOC_FLAG_KEYFILE;
+    }
+    if (enablePadding) {
+      flags |= KDOC_FLAG_PADDED;
+    }
+  } else if (useV2) {
     if (hasKeyfile) {
       flags |= KDOC_FLAG_KEYFILE;
     }
@@ -645,6 +739,10 @@ export async function sealKdoc(
   let paddedInnerPayload: Buffer | null = null;
   let combinedPasswordBuf: Buffer | null = null;
   let derivedKey: Buffer | null = null;
+  let keyCommitment: Buffer | null = null;
+  let streamFrames: Buffer | null = null;
+  let v3Body: Buffer | null = null;
+  let sealMac: Buffer | null = null;
 
   try {
     if (enablePadding) {
@@ -654,6 +752,89 @@ export async function sealKdoc(
 
     const salt = generateSalt();
     const nonce = generateNonce();
+
+    const kdfPasswordInput: Buffer | Uint8Array =
+      hasKeyfile && options.keyfileBytes !== undefined
+        ? (combinedPasswordBuf = combinePasswordWithKeyfile(
+            keyBuf,
+            options.keyfileBytes,
+          ))
+        : keyBuf;
+
+    if (useV3) {
+      // V3 gövde uzunluğunu önce STREAM + CMT-4 ile hesaplayıp başlık AAD'sini kilitle
+      const streamMode: StreamCipherMode =
+        cipherId === KDOC_CIPHER_CASCADE_AES_XCHACHA
+          ? 'cascade-aes-xchacha'
+          : cipherId === KDOC_CIPHER_XCHACHA20_POLY1305
+            ? 'xchacha20-poly1305'
+            : 'aes-256-gcm';
+
+      // Her STREAM parçasının kesin şifreli boyutunu önceden hesapla
+      const chunkCount =
+        effectiveInnerPayload.byteLength === 0
+          ? 1
+          : Math.ceil(effectiveInnerPayload.byteLength / (64 * 1024));
+      const perChunkOverhead =
+        5 +
+        (streamMode === 'cascade-aes-xchacha' ? AES_GCM_AUTH_TAG_LENGTH : 0) +
+        AES_GCM_AUTH_TAG_LENGTH;
+      const expectedStreamLen =
+        effectiveInnerPayload.byteLength + chunkCount * perChunkOverhead;
+      const expectedBodyLen = KEY_COMMITMENT_LENGTH + expectedStreamLen;
+
+      const header: KdocHeader = {
+        version,
+        flags,
+        kdfId: KDOC_KDF_ARGON2ID,
+        cipherId,
+        kdfMemoryKiB: kdfParams.memoryKiB,
+        kdfIterations: kdfParams.iterations,
+        kdfParallelism: kdfParams.parallelism,
+        salt,
+        nonce,
+        ciphertextLength: BigInt(expectedBodyLen),
+      };
+
+      const headerBuf = encodeKdocHeader(header);
+      derivedKey = await deriveKeyArgon2id(kdfPasswordInput, salt, kdfParams);
+      keyCommitment = computeKeyCommitment(derivedKey, salt, nonce, headerBuf);
+      streamFrames = encryptStreamChunks(
+        effectiveInnerPayload,
+        derivedKey,
+        salt,
+        nonce,
+        headerBuf,
+        keyCommitment,
+        streamMode,
+      );
+
+      if (streamFrames.byteLength !== expectedStreamLen) {
+        throw new KilitDocError(
+          'CORRUPTED_CONTAINER',
+          'STREAM şifreli yük uzunluğu başlık uzunluğu ile tutarsız.',
+        );
+      }
+
+      v3Body = Buffer.alloc(KEY_COMMITMENT_LENGTH + streamFrames.byteLength);
+      v3Body.set(keyCommitment, 0);
+      v3Body.set(streamFrames, KEY_COMMITMENT_LENGTH);
+
+      sealMac = computeContainerSealMac(derivedKey, salt, headerBuf, v3Body);
+
+      const container = Buffer.alloc(
+        KDOC_HEADER_SIZE + v3Body.byteLength + CONTAINER_SEAL_MAC_LENGTH,
+      );
+      container.set(headerBuf, 0);
+      container.set(v3Body, KDOC_HEADER_SIZE);
+      container.set(sealMac, KDOC_HEADER_SIZE + v3Body.byteLength);
+
+      return {
+        container,
+        header,
+        metadata,
+      };
+    }
 
     const expectedCiphertextLength =
       cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA
@@ -674,14 +855,6 @@ export async function sealKdoc(
     };
 
     const headerBuf = encodeKdocHeader(header);
-
-    const kdfPasswordInput: Buffer | Uint8Array =
-      hasKeyfile && options.keyfileBytes !== undefined
-        ? (combinedPasswordBuf = combinePasswordWithKeyfile(
-            keyBuf,
-            options.keyfileBytes,
-          ))
-        : keyBuf;
 
     derivedKey = await deriveKeyArgon2id(kdfPasswordInput, salt, kdfParams);
 
@@ -721,6 +894,10 @@ export async function sealKdoc(
       derivedKey,
       rawInnerPayload,
       paddedInnerPayload,
+      keyCommitment,
+      streamFrames,
+      v3Body,
+      sealMac,
     );
   }
 }
@@ -752,7 +929,7 @@ export async function openKdoc(
   }
 
   const requiresKeyfile =
-    header.version === KDOC_VERSION_2 &&
+    (header.version === KDOC_VERSION_2 || header.version === KDOC_VERSION_3) &&
     (header.flags & KDOC_FLAG_KEYFILE) !== 0;
 
   if (
@@ -804,20 +981,64 @@ export async function openKdoc(
       dkLen: AES_256_KEY_LENGTH,
     });
 
-    innerPayload =
-      header.cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA
-        ? decryptCascadeAesChaCha(
-            ciphertext,
-            derivedKey,
-            header.salt,
-            header.nonce,
-            authTag,
-            aad,
-          )
-        : decryptAes256Gcm(derivedKey, header.nonce, ciphertext, authTag, aad);
+    if (header.version === KDOC_VERSION_3) {
+      if (
+        !verifyContainerSealMac(authTag, derivedKey, header.salt, aad, ciphertext)
+      ) {
+        throw new KilitDocError(
+          'AUTH_FAILED',
+          'Kimlik doğrulama başarısız: anahtar hatalı veya kapsayıcı bütünlüğü bozulmuş.',
+        );
+      }
+
+      const keyCommitment = ciphertext.subarray(0, KEY_COMMITMENT_LENGTH);
+      const streamBody = ciphertext.subarray(KEY_COMMITMENT_LENGTH);
+      if (
+        !verifyKeyCommitment(
+          keyCommitment,
+          derivedKey,
+          header.salt,
+          header.nonce,
+          aad,
+        )
+      ) {
+        throw new KilitDocError(
+          'AUTH_FAILED',
+          'Kimlik doğrulama başarısız: CMT-4 anahtar taahhüdü eşleşmiyor.',
+        );
+      }
+
+      const streamMode: StreamCipherMode =
+        header.cipherId === KDOC_CIPHER_CASCADE_AES_XCHACHA
+          ? 'cascade-aes-xchacha'
+          : header.cipherId === KDOC_CIPHER_XCHACHA20_POLY1305
+            ? 'xchacha20-poly1305'
+            : 'aes-256-gcm';
+      innerPayload = decryptStreamChunks(
+        streamBody,
+        derivedKey,
+        header.salt,
+        header.nonce,
+        aad,
+        keyCommitment,
+        streamMode,
+      );
+    } else {
+      innerPayload =
+        header.cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA
+          ? decryptCascadeAesChaCha(
+              ciphertext,
+              derivedKey,
+              header.salt,
+              header.nonce,
+              authTag,
+              aad,
+            )
+          : decryptAes256Gcm(derivedKey, header.nonce, ciphertext, authTag, aad);
+    }
 
     const isPadded =
-      header.version === KDOC_VERSION_2 &&
+      (header.version === KDOC_VERSION_2 || header.version === KDOC_VERSION_3) &&
       (header.flags & KDOC_FLAG_PADDED) !== 0;
 
     const { metadata, plaintext } = unpackAndVerifyInnerPayload(
@@ -856,12 +1077,18 @@ export function inspectKdocContainer(
     );
   }
 
+  const cipherMode: KdocCipherMode =
+    header.cipherId === KDOC_CIPHER_CASCADE_AES_XCHACHA
+      ? 'cascade-aes-xchacha'
+      : header.cipherId === KDOC_CIPHER_XCHACHA20_POLY1305
+        ? 'xchacha20-poly1305'
+        : header.cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA
+          ? 'cascade-aes-chacha'
+          : 'aes-256-gcm';
+
   return {
     version: header.version,
-    cipherMode:
-      header.cipherId === KDOC_CIPHER_CASCADE_AES_CHACHA
-        ? 'cascade-aes-chacha'
-        : 'aes-256-gcm',
+    cipherMode,
     securityProfile: resolveSecurityProfileFromParams(
       header.kdfMemoryKiB,
       header.kdfIterations,
@@ -871,10 +1098,10 @@ export function inspectKdocContainer(
     iterations: header.kdfIterations,
     parallelism: header.kdfParallelism,
     requiresKeyfile:
-      header.version === KDOC_VERSION_2 &&
+      (header.version === KDOC_VERSION_2 || header.version === KDOC_VERSION_3) &&
       (header.flags & KDOC_FLAG_KEYFILE) !== 0,
     isPadded:
-      header.version === KDOC_VERSION_2 &&
+      (header.version === KDOC_VERSION_2 || header.version === KDOC_VERSION_3) &&
       (header.flags & KDOC_FLAG_PADDED) !== 0,
     totalSize: view.byteLength,
   };

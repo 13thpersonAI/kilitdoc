@@ -624,7 +624,16 @@ export function getSecurityProfileBadgeLabel(
  * Şifreleme motorunu kısa Türkçe rozet metnine dönüştürür.
  */
 export function getCipherModeBadgeLabel(cipherMode: IpcCipherMode): string {
-  return cipherMode === 'cascade-aes-chacha' ? 'Çift Kaskad' : 'AES-256-GCM';
+  switch (cipherMode) {
+    case 'cascade-aes-xchacha':
+      return 'v3 Çift Kaskad (AES+XChaCha)';
+    case 'xchacha20-poly1305':
+      return 'XChaCha20-Poly1305';
+    case 'cascade-aes-chacha':
+      return 'Çift Kaskad';
+    case 'aes-256-gcm':
+      return 'AES-256-GCM';
+  }
 }
 
 /**
@@ -636,13 +645,13 @@ export function formatKdocInspectionBadges(
   const badges: SecurityBadgeItem[] = [
     {
       id: 'version',
-      label: info.version === 2 ? 'v2' : 'v1',
-      tone: info.version === 2 ? 'primary' : 'neutral',
+      label: info.version === 3 ? 'v3' : info.version === 2 ? 'v2' : 'v1',
+      tone: info.version >= 2 ? 'primary' : 'neutral',
     },
     {
       id: 'cipher',
       label: getCipherModeBadgeLabel(info.cipherMode),
-      tone: info.cipherMode === 'cascade-aes-chacha' ? 'primary' : 'neutral',
+      tone: info.cipherMode !== 'aes-256-gcm' ? 'primary' : 'neutral',
     },
     {
       id: 'kdf',

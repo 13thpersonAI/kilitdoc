@@ -229,10 +229,15 @@ function validateOptionalCipherMode(raw: unknown): IpcCipherMode {
   if (raw === undefined) {
     return 'aes-256-gcm';
   }
-  if (raw !== 'aes-256-gcm' && raw !== 'cascade-aes-chacha') {
+  if (
+    raw !== 'aes-256-gcm' &&
+    raw !== 'cascade-aes-chacha' &&
+    raw !== 'xchacha20-poly1305' &&
+    raw !== 'cascade-aes-xchacha'
+  ) {
     throw new KilitDocError(
       'INVALID_IPC_PAYLOAD',
-      'Şifreleme modu yalnızca "aes-256-gcm" veya "cascade-aes-chacha" olabilir.',
+      'Geçersiz şifreleme modu belirtildi.',
     );
   }
   return raw;
@@ -337,7 +342,7 @@ export function validateEncryptFileRequest(raw: unknown): EncryptFileRequest {
 
   if (
     outputFormat === 'kdoc-html' &&
-    (cipherMode === 'cascade-aes-chacha' ||
+    (cipherMode !== 'aes-256-gcm' ||
       enablePadding ||
       keyfilePath !== undefined)
   ) {
@@ -904,7 +909,8 @@ export function registerIpcHandlers(deps: RegisterIpcHandlersDeps): void {
         kdocBuffer = kdocFile.buffer;
 
         const inspection = inspectKdocContainer(kdocFile.buffer);
-        const version: 1 | 2 = inspection.version === 2 ? 2 : 1;
+        const version: 1 | 2 | 3 =
+          inspection.version === 3 ? 3 : inspection.version === 2 ? 2 : 1;
         const sourceFormat: 'kdoc' | 'kdoc-html' =
           kdocFile.ext === KDOC_HTML_EXTENSION ? 'kdoc-html' : 'kdoc';
 

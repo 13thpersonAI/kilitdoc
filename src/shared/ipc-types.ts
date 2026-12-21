@@ -26,7 +26,11 @@ export type IpcAlphabetProfileId =
 
 export type IpcSecurityProfile = 'standard' | 'high' | 'paranoid';
 
-export type IpcCipherMode = 'aes-256-gcm' | 'cascade-aes-chacha';
+export type IpcCipherMode =
+  | 'aes-256-gcm'
+  | 'cascade-aes-chacha'
+  | 'xchacha20-poly1305'
+  | 'cascade-aes-xchacha';
 
 export type SelectFileMode = 'encrypt' | 'decrypt';
 
@@ -186,7 +190,7 @@ export interface InspectKdocRequest {
 }
 
 export interface InspectKdocResult {
-  readonly version: 1 | 2;
+  readonly version: 1 | 2 | 3;
   readonly cipherMode: IpcCipherMode;
   readonly securityProfile: IpcSecurityProfile | 'custom';
   readonly memoryKiB: number;
